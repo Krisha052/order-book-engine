@@ -1,0 +1,152 @@
+# Limit Order Book & Matching Engine (C++20)
+
+A single-instrument limit order book with price-time priority matching, a synthetic order-flow simulator, CSV replay, and a benchmark harness that reports throughput and per-event latency percentiles.
+
+**Headline numbers** (Apple M1, Apple clang 17, `-O3 -flto`, 10M simulated events):
+
+| Metric | Result |
+|---|---|
+| Throughput (median of 5 runs) | **~32 M events/s** (≈31 ns/event) |
+| Per-event latency p50 / p90 / p99 | ≤ 42 ns / ≤ 42 ns / 125 ns |
+| p99.9 | ~3 µs (OS scheduling / interrupts) |
+
+See [Benchmarks](#benchmarks) for methodology and caveats, especially timer resolution.
+
+## Features
+
+- **Order types:** limit (GTC, IOC, FOK), market, cancel, modify
+- **Matching:** strict price-time priority. Trades execute at the resting order's price, and an incoming order sweeps as many levels as its limit allows.
+- **Modify semantics:** reducing quantity at the same price keeps queue position. A price change or quantity increase is a cancel-replace that loses priority and may trade.
+- **Validation:** rejects zero quantity, out-of-range prices, duplicate live IDs, unknown IDs, and FOK orders that can't fill completely
+- **Order flow:** a deterministic, seeded simulator, plus CSV record/replay (`obgen` → `obreplay`)
+- **Tests:** unit tests, randomized structure tests, and differential fuzzing against a reference implementation, all run under AddressSanitizer and UBSan
+
+## Design
+
+```
+            add / cancel / modify
+                     │
+              ┌──────▼──────┐   id → slot   ┌─────────────┐
+              │  OrderBook  │──────────────▶│   IdMap     │ open addressing,
+              └──────┬──────┘               └─────────────┘ backward-shift delete
+        ┌────────────┴────────────┐
+   bids[price-min]          asks[price-min]       one Level per tick (flat array)
+        │                         │
+   Level{head,tail,count,total}   …               FIFO = intrusive doubly linked
+        │                                         list of uint32 pool indices
+   Node pool (vector + free list)
+   LevelBitset (2-level) per side ─────────────▶  next non-empty level via ctz/clz
+```
+
+The choices below are the ones that matter for latency.
+
+1. **Integer ticks, flat level arrays.** Prices are `int64` ticks, so there's no floating point anywhere. Each side is an array indexed by `price - min_price`, so finding a price level is a subtraction rather than a tree lookup. This assumes a bounded tick range per instrument (configurable, 65,536 ticks by default), which is normal for exchange-listed products.
+2. **Two-level bitset for best price.** When the best level empties, the next one is found by scanning a summary word (one bit per 64 levels) and then one data word, using `__builtin_ctzll` and `__builtin_clzll`. That takes a couple of instructions however sparse the book is, instead of walking empty ticks.
+3. **Index-linked FIFO queues.** Orders live in a `std::vector<Node>` pool with a free list, and queues link pool indices (`uint32_t`) rather than pointers. Nodes are 32 bytes and contiguous, and there's no allocator call on the hot path after warm-up.
+4. **Custom hash map for cancels.** `IdMap` is open addressing with linear probing, kept at 50% load or less. It uses backward-shift deletion instead of tombstones, so the cancel-heavy churn typical of real markets doesn't slowly degrade lookups.
+5. **Sizing for depth, not volume.** The pool and map are sized for the expected *resting* depth. My first benchmark sized them for the total event count and ran about 9x slower (3.5M vs 32M events/s), because a sparse 256 MB hash table turns every lookup into a cache miss. The structures still grow if the book gets deeper.
+
+### Order-flow simulator
+
+`generate_flow` produces a reproducible event stream for a given seed. It models a market reacting to a hidden **fair value** that moves as a random walk:
+
+- **Passive orders** quote a geometric number of ticks around fair value, but never cross the spread. When fair value moves, new quotes improve the touch on one side.
+- **Takers** (market orders, plus 10% of limit orders) lean toward fair value. If it sits above the book's mid, buys are more likely to cross, and vice versa. This consumes levels and moves the price.
+- The generator runs a **shadow copy of the book**, so cancels and modifies target orders that are actually still resting, as real participants do, and it can keep the book at a steady depth (`target_resting`). Set `realistic_cancels = false` to target stale IDs and exercise the reject paths.
+
+The default mix comes out to about 56% limit, 35% cancel, 5% market and 4% modify. Order sizes are lognormal, with a median of about 20 lots.
+
+Getting this right took a few iterations, each found by measuring:
+1. The first version picked random past orders to cancel, so **86% of cancels missed** because the order had already filled. Those misses are cheap, so they made latency look better than it should.
+2. Pricing orders off the real best bid/ask fixed that, but on some seeds the price **never moved**: zero improving bids in 150K events. The benchmark then barely exercised the "level emptied, find the next price" path, and a planted best-price bug slipped through one test seed.
+3. The fair-value model makes prices drift (about 1,300 ticks over 10M events), levels empty and refill, and the best bid or ask change on about 1% of events. Every test seed now catches that planted bug.
+
+## Build & run
+
+Requires a C++20 compiler (Clang 15+ or GCC 12+) and `make`.
+
+```bash
+make              # release binaries in bin/
+make test         # unit + differential tests under ASan/UBSan
+make bench        # 5M events, 5 runs
+
+./bin/obbench --events 10000000 --runs 5 --csv build/bench_results.csv
+./bin/obgen   build/flow.csv --events 200000 --seed 7
+./bin/obreplay build/flow.csv --trades build/trades.csv --depth 5
+```
+
+`obreplay` prints a summary and the final ladder:
+
+```
+Replayed 200000 events in 0.006 s (35.63 M events/s, including trade output)
+42348 trades, 598871 lots filled, 3057 rejects, 1011 orders resting
+
+   bid qty |  price   |    ask qty
+           |    32947 |       1258
+           |    32946 |       1881
+           |    32945 |       1381
+           |    32944 |       1555
+           |    32943 |        255
+       816 |    32942 |
+       133 |    32941 |
+      1278 |    32940 |
+     ...
+```
+
+The event CSV format is `type,id,side,price,qty,tif`, for example `LIMIT,17,B,32760,25,GTC` or `CANCEL,17,B,0,0,GTC`. Any external order flow converted to this format can be replayed.
+
+## Benchmarks
+
+`obbench` generates all events up front, so generation isn't timed, and then makes two kinds of measurement:
+
+- **Throughput:** each run replays every event through a fresh book in one timed loop, with no per-event timing overhead. The median of N runs is reported.
+- **Latency:** one replay with a `steady_clock` read before and after every event. It reports p50, p90, p99, p99.9 and max, overall and by event type.
+
+Results from Apple M1, 10M events, seed 42:
+
+```
+Event mix: 5602169 limit, 499694 market, 3465279 cancel, 432858 modify
+Result:    2092281 trades, 29514402 lots filled, 151764 rejects (0 cancels of already-filled orders)
+Final book: 1012 resting orders, best bid 33818 / best ask 33819
+Price action: best bid/ask changed on 1.0% of events; best bid ranged 32551..33831
+
+Throughput (5 runs): median 32.17 M events/s   best 32.53 M events/s   (31.1 ns/event)
+
+Per-event latency in ns (timer tick ~41 ns):
+  type          count      p50      p90      p99    p99.9
+  ALL        10000000       42       42      125     2833
+  LIMIT       5602169       42       42      125     2791
+  MARKET       499694       42       83      167     3125
+  CANCEL      3465279       42       42       84     2875
+  MODIFY       432858       42       83      166     2875
+```
+
+**Caveats about these numbers:**
+
+- **Timer resolution:** on Apple Silicon, `steady_clock` ticks every ~41.7 ns, which is longer than the median event takes. So p50/p90 values of "42 ns" mean "under one timer tick", and the latency percentiles are quantized to that tick. The throughput figure (about 31 ns per event on average) is the more precise measure of typical cost. On x86 Linux, a calibrated `rdtsc` would give cycle-level resolution.
+- **Tail latency:** the p99.9 and max values are dominated by the OS (scheduler preemption, interrupts, page faults during warm-up), not the matching logic. A production setup would pin the thread to an isolated core, pre-fault memory and disable frequency scaling.
+- **Scope:** the timings measure the matching engine alone. They don't include network I/O, message parsing or a gateway thread.
+
+## Testing
+
+`make test` builds with `-fsanitize=address,undefined` and runs 26 tests:
+
+- **Unit tests** for each matching rule: FIFO within a level, trading at the maker's price, multi-level sweeps, IOC and FOK behavior, market orders on an empty book, cancelling from the middle of a queue, modify priority rules, validation, and range edges.
+- **Data-structure tests**, which compare `LevelBitset` against `std::set` (sizes chosen around the 64-bit word boundaries) and `IdMap` against `std::unordered_map` under 300K random inserts and erases.
+- **Differential fuzzing**, which runs about 1.6M simulated events through both the optimized engine and a simple `std::map` + `std::list` [reference book](tests/reference_book.hpp). After every event it checks that both produce the same `ExecResult`, the same trades in order, the same best bid/ask and the same order count, and at the end that the full depth matches. Narrow price ranges force constant level emptying and refilling across bitset word boundaries.
+
+To check that the tests catch real bugs, I planted three in scratch copies of the engine. Each was caught:
+
+| Planted bug | Caught by |
+|---|---|
+| A new bid that improves the price doesn't update the best bid | 5 tests; every differential seed diverges within 134 events |
+| New orders go to the front of their price level (FIFO violation) | 8 tests, including 4 unit tests and all 4 differential tests |
+| FOK liquidity check uses `>` instead of `>=` | 2 tests: a unit test and the aggressive-flow differential test |
+
+## Possible extensions
+
+- Replay real exchange data, for example NASDAQ TotalView-ITCH sample files, through a parser that converts to this event format
+- Put a gateway thread in front of the engine with a lock-free SPSC ring buffer, and measure latency from enqueue to fill
+- Support multiple instruments, with one book per symbol sharded across cores
+- Add self-trade prevention, iceberg/hidden orders and stop orders
+- Publish a market-data feed of top-of-book and depth updates
