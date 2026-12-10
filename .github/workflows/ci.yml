@@ -14,6 +14,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Tests (ASan + UBSan)
         run: make test
+      - name: Integration (ASan exchange over loopback)
+        run: make integration
+      - name: ThreadSanitizer
+        run: |
+          # Newer Ubuntu kernels use more mmap randomness than TSan supports.
+          if [ "$(uname)" = "Linux" ]; then sudo sysctl vm.mmap_rnd_bits=28; fi
+          make tsan
       - name: Release build
         run: make all
       - name: Smoke benchmark

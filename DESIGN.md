@@ -1,0 +1,342 @@
+# Exchange Reverse-Engineering Lab: Design
+
+Status: milestone 1 (design only, no code yet).
+
+This document is **internal**. It describes how the exchange is built, including the hidden behaviors. The public interface is in [PROTOCOL.md](PROTOCOL.md), which a participant (and the probe and analysis code) is allowed to know. Nothing in the analysis may depend on anything in this document beyond what PROTOCOL.md states.
+
+---
+
+## 1. Goal
+
+Build a small networked exchange around the existing matching engine, give it undocumented behaviors that a real venue might have, and then rediscover those behaviors **from outside**, using only what a participant observes: its own send and receive times, the exchange's acks, fills and timestamps, and the public market data.
+
+The project is in two halves that must stay separate:
+
+| Exchange side (knows the truth) | Participant side (knows only PROTOCOL.md) |
+|---|---|
+| Gateway, matching engine, hidden behaviors, ground-truth log | Probe client, experiment logs, statistical analysis |
+
+The ground-truth log exists only to **score** the analysis afterwards. The analysis never reads it.
+
+## 2. Architecture
+
+```
+                      ┌──────────────────────────── obexchange (one process) ────────────────────────────┐
+                      │                                                                                   │
+ probe session A ─TCP─┤  ┌────────────── I/O thread ──────────────┐        ┌────────── engine thread ─────────┐ │
+ probe session B ─TCP─┤  │ poll(0) loop over sockets               │        │ drain inbound ring → pending      │ │
+ probe session C ─TCP─┤  │ frame + decode + validate session/seq   │ inbound│ [a] batch collector (window N µs)  │ │
+                      │  │ stamp t_gw_in                           │  SPSC  │ [d] order batch by tie-break rule  │ │
+                      │  │ [c] per-session rate throttle           ├───────►│ [b] spin delay(queue depth)        │ │
+                      │  │                                         │  ring  │ stamp exchange_ts                  │ │
+                      │  │ encode + write order-entry responses    │◄───────┤ ExchangeCore → ob::OrderBook       │ │
+ subscribers ◄──UDP───┤  │ encode + send market data packets       │outbound│ build Ack/Fill/CancelAck/MD events │ │
+                      │  └─────────────────────────────────────────┘  SPSC  └────────────────────────────────────┘ │
+                      │                                                ring                    │                  │
+                      │                                                       truth log (memory → CSV at exit)     │
+                      └───────────────────────────────────────────────────────────────────────────────────────────┘
+
+ obprobe (separate process)                           analysis (Python)
+ ┌──────────────────────────────────────┐            ┌──────────────────────────────────────────┐
+ │ sender thread: scripted experiment,   │  CSV logs  │ one module per behavior:                  │
+ │   timed sends on N sessions           ├───────────►│ hypothesis → experiment → evidence →      │
+ │ receiver thread: poll all sockets +   │            │ estimate + confidence → report (.md+.png) │
+ │   UDP feed, stamp every read          │            └──────────────────────────────────────────┘
+ │ in-memory log → CSV at end            │                 ▲ blind mode: scored against sealed
+ └──────────────────────────────────────┘                 │ config + truth log by a separate scorer
+```
+
+Components and where they will live:
+
+| Component | Files (planned) | Role |
+|---|---|---|
+| Engine (existing, unchanged) | `include/orderbook/`, `src/` | Price-time matching |
+| Protocol codec | `include/exchange/protocol.hpp`, `src/exchange/protocol.cpp` | Encode and decode every PROTOCOL.md message. Shared by the exchange and the probe |
+| `ExchangeCore` | `src/exchange/core.cpp` | Pure logic: sessions, order table, ID mapping, calls into `OrderBook`, produces outbound messages. No sockets, no clocks |
+| Hidden-behavior policies | `src/exchange/policies.cpp` | Batching, delay, throttle, tie-break. Pure functions of (state, time), driven by config |
+| Runtime | `src/exchange/runtime.cpp`, `apps/exchange.cpp` | Threads, sockets, real clocks, rings, truth log |
+| Probe | `apps/probe.cpp`, `src/probe/` | Experiments, timestamped logging |
+| Analysis | `analysis/` | Python package, one module and one report per behavior |
+
+## 3. Wrapping the engine without changing it
+
+`ob::OrderBook` is used only through its public API (`add_limit`, `add_market`, `cancel`, `modify`, `trades`, `volume_at`). No file under `include/orderbook/` or `src/` changes, and the existing 26 tests keep running under ASan/UBSan exactly as now.
+
+`ExchangeCore` adds what an exchange needs and the engine doesn't have:
+
+- **ID mapping.** The engine has one global `OrderId` space. The gateway assigns `exchange_order_id` from a counter and keeps an order table: `exchange_order_id → {session, client_order_id, side, price, remaining qty}`, plus `(session, client_order_id) → exchange_order_id`. Because the gateway hands out IDs, the engine's `DuplicateId` reject can never fire. Duplicate *client* order IDs are caught by the gateway before the engine is called.
+- **Fills.** After each engine call, `trades()` lists `{taker, maker, price, qty}`. The core looks up both IDs in the order table, sends a Fill to each owner with `leaves_qty` from the table (the engine doesn't report the maker's remaining quantity, so the table tracks it), then calls `clear_trades()`.
+- **Market data.** The core knows which price levels an event could have changed: the order's price, a modify's old and new price, and every trade price on the opposite side. After the event it reads `volume_at` for each of them and emits a BookUpdate where the value changed. This needs no engine changes and costs a few lookups per event.
+- **Session teardown.** Cancel on disconnect walks the session's live orders in the order table and cancels each in the engine.
+
+Keeping `ExchangeCore` free of sockets and real time matters for testing: every hidden behavior can be unit tested with a fake clock and scripted input, deterministically, under ASan/UBSan (section 10).
+
+## 4. Threading model
+
+**Exchange: two threads, both spinning.**
+
+1. **I/O thread.** Busy loop: `poll()` with a zero timeout over the listening socket, all session sockets and the UDP socket, then read, frame, decode, apply the throttle, and push to the inbound ring. Then drain the outbound ring and write. It also releases throttle-delayed messages when their time comes.
+2. **Engine thread.** Busy loop: drain the inbound ring into a local pending queue, decide what to process now (batching), apply the delay, call `ExchangeCore`, push the outbound messages.
+
+The two are connected by two lock-free single-producer single-consumer rings (fixed capacity, power of two, acquire/release atomics on head and tail).
+
+Why this shape:
+
+- **It is where the behaviors live on a real venue.** Throttles are enforced at the gateway. Queuing delay comes from the queue between gateway and matcher. Batching and tie-breaking are matcher decisions. Splitting the threads this way puts each hidden behavior in the stage where it would really sit, and gives behavior (b) a real queue whose depth the engine can measure.
+- **Single-threaded matching.** The engine is single-threaded by design. One engine thread owns the book, so there are no locks on the matching path.
+- **Spinning instead of blocking.** Measured on this M1 (scratch benchmark, `-O2`, 2,000 to 20,000 iterations each):
+
+  | Wait primitive | Overshoot p50 | Overshoot p99 |
+  |---|---|---|
+  | `std::this_thread::sleep_for(100 µs)` | 30.8 µs | 38.6 µs |
+  | `poll(…, 1 ms)` | 136 µs | 268 µs |
+  | spin on `steady_clock` until target (+5 µs) | 42 ns | 42 ns (p99.9 9 µs) |
+
+  A blocking wait adds tens to hundreds of microseconds of random error. That is the same scale as the effects the analysis has to find, so it would bury them. Spinning lands within one timer tick except when the OS preempts the thread. The cost is two cores at 100% for the exchange and two for the probe.
+
+- **Cores.** The M1 has 4 performance and 4 efficiency cores. macOS has no thread-affinity API, so threads can't be pinned. They get the `QOS_CLASS_USER_INTERACTIVE` hint so the scheduler prefers performance cores. On Linux the runtime will optionally pin with `pthread_setaffinity_np`. Four spinning threads on a 4-performance-core machine is at the limit. Preemption noise is expected and will be measured, not assumed away.
+
+**What the threads do in practice (milestone 2).**
+
+- **I/O loop cost.** Each iteration rebuilds the `pollfd` array and calls `poll()` with a zero timeout, which is about one system call per loop even when idle. Socket reads use 64 KB chunks and only happen when the inbound ring has room for a whole chunk's worth of messages, so a slow engine pushes back into the kernel socket buffer (and then onto the client's TCP window) instead of dropping anything.
+- **Order tables reserved at startup.** The core's order pool, its two hash tables (exchange order ID → order, and (connection, client order ID) → exchange order ID) and the engine's own `OrderBookConfig::expected_orders` are all sized from `--max-orders` (default 1,000,000) before the engine thread starts. The tables use open addressing with a capacity fixed at construction, so a run that stays within the reservation never rehashes on the engine thread. The client order ID table keeps every accepted ID for the whole session, so the reservation counts orders *accepted over the run*, not only those live at once. Exceeding it still works, but the table doubles on the engine thread. That growth is counted and written to `events.csv` as a `G` event with the time, so an analysis can see it and rule it out (or in) as a source of a latency spike.
+- **Outbound back-pressure is logged.** If the engine finds the outbound ring full it spins until there is room. Every such wait is written to `outbound_stalls.csv` (the message being processed, start and end time, duration), so milestone 5 can show from the truth log that observed delay did not come from the engine waiting on the I/O thread. In every milestone 2 run so far the count was 0.
+- **Market data is part of milestone 2.** The UDP feed (book updates and trades, one packet per engine event, split at 1,400 bytes, heartbeat every second when idle) is built and tested here, because the integration test needs it to check that the published book matches the matching engine.
+
+**Probe: two threads.** One sender thread executes the experiment schedule across all of its sessions. Because one thread sends for every session, two orders from two different sessions can go out back to back with a controlled gap, which two sender threads couldn't guarantee. One receiver thread polls every TCP socket and the UDP socket and timestamps each read.
+
+**Alternatives considered:**
+
+| Option | Why not |
+|---|---|
+| Single-threaded exchange (one event loop doing I/O and matching) | Simpler and deterministic, but the only queue is the kernel socket buffer, which the exchange can't see. Behavior (b) would have to be faked. Also less like a real gateway/matcher split |
+| `epoll` / `kqueue` | Better at hundreds of connections. With fewer than 20 sockets, `poll(0)` in a spin loop is fast enough and works the same on macOS and Linux |
+| Mutex-protected queues | Lock handoff between threads adds microseconds of jitter. A two-index SPSC ring is about 50 lines and easy to test |
+| Thread per session | More threads than cores, so scheduler noise dominates |
+
+## 5. Clocks and timestamps
+
+There are three clock domains, and the analysis has to respect which one each number comes from.
+
+| Domain | Clock | Resolution on M1 (measured) | Used for |
+|---|---|---|---|
+| Exchange published | `system_clock` (UTC, ns since epoch) | **1 µs** (`system_clock` period is 1/1,000,000 s on macOS; smallest observed step 1,000 ns) | `exchange_ts` on every outbound message |
+| Exchange internal | `steady_clock` | ~41.7 ns (smallest observed step 41 ns) | Truth log, batch boundaries, spin delays, throttle windows |
+| Participant | `steady_clock` in the probe | ~41.7 ns | Send and receive stamps |
+
+Decisions:
+
+- **`exchange_ts` uses wall-clock UTC, not the monotonic clock.** Real exchanges publish UTC. On one machine, both processes' `steady_clock` read the same hardware counter, so publishing a monotonic time would let the probe subtract it from its own stamps directly. No real participant can do that. With UTC timestamps against a monotonic local clock, the analysis has to treat them as separate domains: use differences within one domain, or estimate the offset the way NTP does, from minimum round trip times. The 1 µs resolution on macOS is a real limitation and will be stated with every result. Linux gives ns.
+- **Only one exchange timestamp per message.** Some venues (Eurex ETI, for example) publish several: gateway in, matching engine in, gateway out. That would make most of the hidden behaviors almost directly visible. Publishing only the matching-engine time is a deliberate choice that makes the problem harder and closer to most venues.
+- **Gateway timestamps: reserved, off.** If a behavior turns out to be undetectable with one timestamp, a config setting `publish.gateway_ts` can turn on a second published timestamp, the gateway receive time. Because that changes message layouts, it would be protocol `version = 2`, documented as an addendum to PROTOCOL.md. Version 1 stays as it is. Until it's needed, the key is accepted only as `false`. Any report that uses it will say so.
+- **Where stamps are taken.**
+  - `t_gw_in` (internal): right after a complete message is framed off the socket.
+  - `exchange_ts`: on the engine thread, after any injected delay and immediately before the engine call. All messages caused by that one event share it.
+  - Probe send: `steady_clock` read immediately before and immediately after `send()`. Both are logged, so the uncertainty of the send time is known.
+  - Probe receive: one `steady_clock` read right after each `recv()` returns. Several messages from one read share that stamp, and the log records a `read_id`. TCP can merge messages into one read, so this has to be modelled, not ignored.
+- **`TCP_NODELAY` on every socket**, on both sides. Nagle's algorithm holds small writes back to merge them, which is itself a hidden batching behavior and would contaminate experiment (a).
+
+## 6. Hidden behaviors
+
+All are off by default. With everything off, the exchange behaves exactly as PROTOCOL.md describes: a continuous FIFO matcher. Each behavior is controlled by config keys (section 7), and each has a fixed place in the pipeline:
+
+```
+socket → [c] throttle (I/O thread) → inbound ring → [a] batch collector → [d] batch ordering → [b] delay → engine
+```
+
+### (a) Micro-batching
+
+- **Rule.** Time is cut into windows `[φ + kN, φ + (k+1)N)` on the exchange's internal clock, where `N` is `batch.interval_us` and the phase `φ` is fixed when the exchange starts. A message belongs to the window that contains its `t_gw_in`. At the window's end boundary, the engine thread takes every pending message from that window and processes them one after another. Messages that arrive while a batch is being processed belong to the window that is open at that moment.
+- **Overrun.** If processing one batch takes longer than `N`, the next batch starts as soon as it finishes. The truth log records an overrun.
+- **What is not batched.** This is not a frequent batch auction. There is no single clearing price. Each message is applied to the continuous book in turn, but only at boundaries. The interesting consequence is the change in time priority within a batch, which (d) then exploits.
+- **Footprint outside.**
+  - Round trip time gains a wait that is roughly uniform on `[0, N)`, depending on where in the window the order arrives.
+  - `exchange_ts` values cluster just after boundaries, so they repeat with period `N`.
+  - Orders sent at different times get the same `exchange_ts` (to the µs) when they land in the same window.
+- **Parameters to recover:** `N`, and as a bonus the phase `φ`.
+
+### (b) Load-dependent queuing delay
+
+- **Rule.** Before processing each message, the engine thread measures `d`: the number of messages already received but not yet processed, not counting this one (local pending queue plus inbound ring occupancy). It spins for `delay = base_ns + slope_ns × d`, then processes the message.
+- **Why defined this way.** It is a per-message service time that rises with load, a single-server queue with state-dependent service. Waiting time builds up across a burst: message `k` waits for every earlier message's delay as well as its own. That is how queueing really feels from outside, and the analysis has to model it rather than simply read off a per-message number.
+- **Footprint outside.** In a burst of `B` messages that all arrive before processing starts, consecutive `exchange_ts` gaps shrink linearly as the queue drains. Gap `k` is about `base + slope × (B − k)`. The client-side round trip of message `k` grows roughly quadratically in `k`.
+- **Parameters to recover:** `slope_ns` and `base_ns`.
+- **Parameter scale.** `exchange_ts` has 1 µs resolution on macOS, so test values have to make every gap worth measuring span several µs. For example, `slope_ns` should be at least 1,000 to 2,000, so that one extra queued message moves a gap by one or two timestamp ticks. Values below that are not expected to be recoverable from exchange timestamps on macOS, and milestone 5 will test that claim, not assume it.
+
+### (c) Rate throttle
+
+- **Rule.** Per session, applied on the I/O thread. It counts order messages (NewOrder, Cancel, Modify) admitted in the sliding window `(t − W, t]`, where `W` is `throttle.window_us`. If admitting one more would exceed `K` (`throttle.limit`):
+  - `throttle.mode = reject`: the message is rejected with `reason = 99` (the generic code in PROTOCOL.md). Rejected messages don't count toward the window.
+  - `throttle.mode = delay`: the message is held, and released when the oldest admitted message leaves the window. Held messages keep their order, and later messages queue behind them. A message counts when it is released, and its `t_gw_in` is its release time.
+- **Why per session.** Real gateways throttle per session or per member. This also lets the probe study (b) by spreading load over several sessions to stay under the throttle, which is the experiment-design point in section 8.
+- **Footprint outside.** Reject mode: in a burst of `B > K`, messages `K+1 … B` get reason-99 rejects, and acceptance resumes about `W` after the first message. Delay mode: a step in latency at message `K+1`, and released messages spaced by the window.
+- **Parameters to recover:** `K`, `W` and the mode.
+
+### (d) Tie-breaking within a batch
+
+- **Rule.** This only has an effect when (a) is on. Without batches, processing order is arrival order by construction, and the config loader rejects (d) without (a). Within one batch, messages are grouped by session, and **each session's own messages keep their relative order**, so a cancel can never overtake the order it cancels. The batch is then processed session by session, in an order given by `tiebreak.rule`:
+  - `arrival`: no regrouping, pure arrival order. This is the control.
+  - `random`: a fresh uniform permutation of the sessions in each batch, from a generator seeded with `tiebreak.seed`.
+  - `session_asc` / `session_desc`: by `session_id`.
+- **Footprint outside.** Two sessions put orders at the same price in the same batch. Whichever session goes first has queue priority, which shows up as which one fills first when a small aggressive order later hits that level. Under `arrival` the earlier sender always wins. Under `random` each wins about half the time. Under `session_*` the winner is set by the IDs, whatever the arrival order.
+- **Parameter to recover:** the rule, which is categorical.
+
+### Interactions
+
+The behaviors are designed to be isolated **one at a time** with dedicated experiments. In blind mode several can be on together, and some confounding is real:
+
+- With (a) and (b) both on, batches create bursts, so (b)'s delay appears at every boundary.
+- (c) in delay mode changes when messages reach the batcher.
+
+The analysis has to cope with that, or say it couldn't. Section 9 says how the scores will report it.
+
+## 7. Configuration
+
+A flat `key = value` text file, with `#` comments. It needs no parser dependency in C++, is a one-liner in Python, and diffs cleanly.
+
+```ini
+# configs/example.conf
+batch.enabled         = true
+batch.interval_us     = 500
+
+delay.enabled         = false
+delay.base_ns         = 1000
+delay.slope_ns        = 2000
+
+throttle.enabled      = false
+throttle.mode         = reject      # reject | delay
+throttle.limit        = 20          # K
+throttle.window_us    = 10000       # W
+
+tiebreak.rule         = arrival     # arrival | random | session_asc | session_desc
+tiebreak.seed         = 7
+
+publish.gateway_ts    = false       # reserved for protocol v2 (section 5)
+```
+
+- Unknown keys and invalid combinations (for example, a non-`arrival` tie-break without batching) stop the exchange at startup with an error. A typo never silently turns a behavior off.
+- Public parameters (ports, price band, maximum quantity) are command-line flags and are documented in PROTOCOL.md.
+- The exchange prints a SHA-256 of the config file at startup. Blind mode relies on this (section 9).
+
+## 8. Probe client
+
+### Language: C++
+
+C++ for the sending and receiving parts, Python for orchestration and analysis. Reasons:
+
+1. **Timing precision has to beat the effects being measured.** Some experiments send two orders from two sessions a few microseconds apart, or bursts of 100 messages back to back. A Python loop adds jitter of roughly 1 µs per iteration, with garbage-collection and interpreter pauses that are much longer. In C++ the sender's own jitter is close to the 41 ns clock tick.
+2. **One codec.** The probe links the same `protocol.hpp` encoder and decoder as the exchange. The wire format is defined and tested once.
+3. **Lower measurement noise is worth more than faster authoring here.** The downside of C++ is that experiments are slower to write. To soften that, experiments are parameterized through command-line flags, and Python scripts run sweeps by calling the probe.
+
+### Structure
+
+- `obprobe --experiment <name> --seed <s> [params] --out runs/<run_id>/`
+- Sessions log on with chosen `session_id`s. Experiment (d) needs to control and swap the IDs.
+- All log records go into a buffer allocated in advance and are written as CSV after the run, so there's no file I/O during measurement.
+- Each run writes `meta.json`: probe version, git commit, seed, parameters, platform, and the exact command line.
+
+### Experiment catalogue
+
+Each experiment targets one behavior and has a control: the same experiment against an exchange with that behavior off.
+
+| ID | Target | Design |
+|---|---|---|
+| E0 baseline | — | One order at a time at a random price far from the touch, each followed by a cancel. Send times are spaced at random (exponential gaps, seeded), so they hit random phases of any periodic process. Gives the round-trip distribution with no load. Built in milestone 3 |
+| E1 batching | (a) | E0 at a higher rate, plus pairs of orders a controlled gap `δ` apart, sweeping `δ` |
+| E2 depth | (b) | Bursts of `B` messages back to back, `B ∈ {1, 2, 4, …, 128}`, with long idle gaps so the queue is empty before each burst. The burst is spread round robin over several sessions so no session nears the throttle. This means E3 runs first to estimate `K` |
+| E3 throttle | (c) | One session sends bursts of increasing `B`. The first anomaly (reject or latency jump) gives `K`. Then: after saturating, wait `τ` and send one message, bisecting on `τ` to find `W` |
+| E4 tie-break | (d) | Sessions A and B each place 1 lot at the same quiet price (well away from the touch), with B sending `δ` after A. Then session C sends a 1-lot aggressor at that price, and whoever is filled had priority. Then both cancel. Arms: which session sends first, and which one holds the lower `session_id`, so that the session-ID rule isn't confused with send order or logon order |
+| E5 race (stretch) | all | Two sessions race for the same liquidity with injected jitter, for reconstruction |
+
+### Log schema
+
+`orders.csv`, one row per message sent or received:
+
+`run_id, experiment, trial, arm, session_id, dir (send|recv), msg_type, client_seq, exchange_seq, client_order_id, exchange_order_id, match_id, price, qty, leaves_qty, reason, exchange_ts_ns, local_pre_ns, local_post_ns, read_id`
+
+`md.csv`: `feed_seq, msg_type, exchange_ts_ns, price, qty, side, match_id, local_ns, read_id`.
+
+## 9. Analysis and blind mode
+
+### Structure
+
+- `analysis/` is a Python package with one module per behavior. Each produces `reports/<behavior>.md` with its plots saved as PNG files in `reports/img/`, generated from run directories by a single command.
+- Reports are Markdown generated by scripts rather than notebooks, so they rerun the same way, diff cleanly and work in CI. Every number in a report is computed from the run's logs, and the report header shows the command and the run's `meta.json`.
+- **Run-to-run variation.** Each estimate is reported for several independent runs (separate exchange starts and probe seeds), not just one. The report shows the per-run estimates, their spread, and whether the within-run CIs agree with the spread between runs. A CI that's narrower than the run-to-run scatter means the noise model is missing something, and the report says so.
+- Dependencies: pandas, NumPy, SciPy, statsmodels, matplotlib, pinned in `analysis/requirements.txt`.
+
+### Planned methods
+
+Each will be confirmed in its own milestone.
+
+| Behavior | Hypothesis test | Estimate and confidence |
+|---|---|---|
+| (a) | H0: `exchange_ts` phases are uniform modulo every candidate period. Rayleigh test of phase concentration over a grid of `N`, plus a control run | `N̂` = the period with the strongest concentration, refined locally. Bootstrap CI over trials. Cross-checked against the outside-in estimate from the spread of round trip times (wait ≈ Uniform(0, N)) |
+| (b) | H0: burst inter-ack gaps don't depend on remaining depth (slope = 0) | OLS of gap on depth with robust (HC3) standard errors, giving CIs for `slope` and `base`. Residual plots to check the linear model |
+| (c) | H0: acceptance doesn't depend on burst position | `K̂` from the first anomaly index across repeated bursts (reported as its distribution). `Ŵ` by bisection on recovery time, with repeated trials. Mode from the type of anomaly |
+| (d) | One binomial hypothesis per rule: arrival predicts the earlier sender wins with p ≈ 1, random predicts p = 0.5, session rules predict wins by ID regardless of send order | Likelihood across the E4 arms for each rule. Report the most likely rule, its likelihood ratio against the next best, and per-arm win rates with exact (Clopper-Pearson) CIs. Only pairs inferred to be in the same batch count |
+
+### Blind mode
+
+1. `make blind SEED=<s>` draws a random configuration: each behavior on or off independently, parameters from set ranges, with the seed recorded. It writes the config to `blind/<s>/sealed.conf` and prints only its SHA-256.
+2. The exchange starts with the sealed config. The full experiment suite runs. The analysis writes `estimates.json` with a detected or not-detected decision and an estimate and CI for each behavior, and prints its hash, which commits to the result before the reveal.
+3. A separate scorer (`analysis/score_blind.py`, the only code allowed to open `sealed.conf` and the truth log) compares the two and reports, per behavior: correct detection, false positive or miss, whether the true parameter falls inside the reported CI, and the relative error.
+4. This is repeated over several seeds, and **every result is reported, including misses**. A table of hits and misses is the deliverable, not a curated success story.
+
+The parameter ranges for blind draws will be set after milestones 4 and 5 measure what this machine can detect. For example, the shortest batch interval or smallest delay slope that stands out from scheduler noise. Those detection floors will be reported as findings in their own right.
+
+## 10. Testing
+
+| Level | What | How |
+|---|---|---|
+| Existing | 26 order book tests | Unchanged, `make test`, ASan + UBSan |
+| Codec | Encode and decode every message. Golden byte vectors written by hand from PROTOCOL.md tables, so the code is checked against the spec and not only against itself. Decoding random and truncated bytes must reject cleanly | Unit + fuzz, under ASan + UBSan |
+| SPSC ring | Wraparound, full and empty, two-thread stress with a checksum | Unit + stress, under ASan, TSan separately |
+| `ExchangeCore` | Ack, fill and leaves-qty bookkeeping, ID mapping, sequence and session rejects, cancel on disconnect, market data levels. Fake clock and scripted input | Unit, deterministic |
+| Policies | Batching windows and overrun, delay as a function of depth, throttle in both modes, every tie-break rule keeping per-session order | Unit with fake clock |
+| Integration | Start `obexchange` on loopback. Scripted scenarios (logon rules, sequence and field rejects, a cross between sessions, FOK/IOC, modify, cancel on disconnect, logout), then a *lockstep* replay: a generated order flow is sent from three sessions one message at a time, waiting for all responses before the next, so the processing order is known and the same flow can be applied to a local `ob::OrderBook`. Every Ack, Reject, CancelAck and Fill must match it field by field. Also: sequence numbers have no gaps, timestamps never go backwards, every `match_id` has two fills and one market data trade, the feed has no gaps, the market data book equals the local book, and it is empty once all sessions disconnect. The script then stops the exchange with SIGINT and checks it wrote the truth log and printed nothing to stderr | `make integration` (ASan exchange), `make tsan` (TSan exchange) |
+| Thread safety | Ring stress test and the full integration run under ThreadSanitizer | `make tsan` |
+
+Every new test target is also added to CI on `ubuntu-latest` and `macos-latest`.
+
+## 11. Repository layout and commands (planned)
+
+```
+include/orderbook/, src/          existing engine (unchanged)
+include/exchange/, src/exchange/  protocol, core, policies, runtime, ring
+src/probe/, apps/probe.cpp        probe
+apps/exchange.cpp                 exchange binary
+tests/                            existing tests + test_exchange.cpp + integration
+configs/                          example configs, one per behavior
+analysis/                         Python package, requirements.txt, score_blind.py
+reports/                          generated reports (committed with their run metadata)
+runs/, blind/                     run outputs (gitignored)
+```
+
+| Command | Does |
+|---|---|
+| `make test` | Existing tests plus exchange unit tests, ASan + UBSan |
+| `make integration` | Exchange plus integration client round-trip check (the probe joins in milestone 3) |
+| `make tsan` | Ring stress test and integration run under ThreadSanitizer |
+| `make pyenv` | Creates `.venv` from `analysis/requirements.txt` |
+| `make experiment EXP=batching CONF=configs/batching.conf` | Starts the exchange, runs the experiment, writes `runs/<id>/` |
+| `make report EXP=batching RUN=runs/<id>` | Generates `reports/batching.md` |
+| `make blind SEED=<s>` | Blind trial end to end, scored at the end |
+
+## 12. Known limitations (stated up front)
+
+- **Loopback is not an exchange network.** Round trips of tens of microseconds through the kernel loopback path have none of the switch, NIC, cross-connect or kernel-bypass characteristics of a real venue. The project shows a *method* of inference, not measurements of any real exchange.
+- **One machine, shared cores.** The exchange and probe compete for 4 performance cores, with no thread pinning on macOS. Scheduler preemption shows up as heavy tails (measured spin p99.9 of about 9 µs and a maximum of about 35 µs in the clock test).
+- **1 µs `exchange_ts` on macOS** limits how finely batch phase and delay slope can be resolved from exchange timestamps. Linux runs will be reported separately where they differ.
+- **No retransmission or recovery.** Market data gaps are detected by sequence number but not repaired. There is no retransmission request, no snapshot channel and no TCP session resume, and a reconnect starts a new session. Market data is unicast. Multicast is a stretch goal.
+- **The hidden behaviors are my own design.** Real venues have different mechanisms, such as speed bumps, randomized delays and auction phases. The value of the project is the experimental and statistical method, which carries over to them.
+
+## 13. Milestones
+
+1. **DESIGN.md and PROTOCOL.md.** (This document.)
+2. TCP gateway wrapping the engine: codec, `ExchangeCore`, runtime with rings and timestamps. Unit and integration tests.
+3. Probe with E0 and logging.
+4. Behavior (a) and its analysis report.
+5. Behaviors (b), (c) and (d), one at a time, each with its analysis report.
+6. Blind-mode evaluation and README results.
+7. Stretch: multicast feed and race reconstruction.
