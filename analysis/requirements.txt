@@ -1,0 +1,4 @@
+# Pinned so reports regenerate identically. Versions support Python 3.9-3.12.
+numpy==1.26.4
+pandas==2.2.2
+matplotlib==3.9.0

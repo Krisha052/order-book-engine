@@ -3,3 +3,6 @@ build/
 *.o
 *.dSYM/
 .DS_Store
+runs/
+.venv/
+__pycache__/

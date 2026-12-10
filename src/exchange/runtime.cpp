@@ -618,8 +618,12 @@ struct Exchange::Impl {
       const std::uint64_t ts = utc_ns();  // exchange_ts: immediately before the engine call
       out.clear();
       core.handle(m, ts, out);
-      for (const OutMsg& o : out) push_outbound(o);
+      // t1 is taken when matching is done and before the results are published:
+      // once pushed, the I/O thread may write them before this thread reads the
+      // clock again. The push (and any stall, logged separately) therefore
+      // counts toward the outbound stage, which keeps the logged times causal.
       const std::int64_t t1 = steady_ns();
+      for (const OutMsg& o : out) push_outbound(o);
       engine.push({m.msg_id, m.conn_id, ts, m.t_gw_in, t0, t1, depth,
                    static_cast<std::uint32_t>(out.size()), m.kind});
       if (core.table_grows() != grows_seen) {

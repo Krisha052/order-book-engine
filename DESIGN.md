@@ -228,12 +228,27 @@ C++ for the sending and receiving parts, Python for orchestration and analysis. 
 2. **One codec.** The probe links the same `protocol.hpp` encoder and decoder as the exchange. The wire format is defined and tested once.
 3. **Lower measurement noise is worth more than faster authoring here.** The downside of C++ is that experiments are slower to write. To soften that, experiments are parameterized through command-line flags, and Python scripts run sweeps by calling the probe.
 
-### Structure
+### Structure (built in milestone 3)
 
-- `obprobe --experiment <name> --seed <s> [params] --out runs/<run_id>/`
-- Sessions log on with chosen `session_id`s. Experiment (d) needs to control and swap the IDs.
-- All log records go into a buffer allocated in advance and are written as CSV after the run, so there's no file I/O during measurement.
-- Each run writes `meta.json`: probe version, git commit, seed, parameters, platform, and the exact command line.
+- `obprobe --experiment <name> --seed <s> [params] --out runs/<set>/<run_id>/`. Sessions log on with chosen `session_id`s (`--session-id-base`, default 101). Experiment (d) needs to control and swap the IDs.
+- **Two threads, each owning its own data.** The *sender* walks a schedule generated before the run, spinning until each planned time, then reads the clock, calls `send()` and reads it again. The *receiver* spins on `poll(0)` over every TCP socket and the market data socket and reads the clock right after each `recv()` returns. Each thread writes only its own pre-allocated record buffer; nothing is shared during measurement except two counters (responses received, sessions closed) that the sender reads to know when the run is complete.
+- **Schedules are generated from the seed before the run.** No random draws or decisions happen in the timing loop, and the same seed gives the same schedule on every platform: the draws use `mt19937_64` (fully specified by the C++ standard) with hand-written inverse-CDF and rejection sampling, because `std::exponential_distribution` and `std::uniform_int_distribution` are implementation-defined.
+- **Planned and actual send times are both logged**, so the sender's own lateness is measured, not assumed.
+- **Records are fixed-size structs** in buffers sized from the schedule before the run and written as CSV only after it. A full buffer marks the run failed; it never drops rows silently.
+- `analysis/run_experiment.py` runs a set: for each seed it starts a fresh exchange on free ports, runs the probe, stops the exchange with SIGINT, moves the truth log into the run directory, writes `meta.json` (commands, git commit and dirty flag, config SHA-256, machine, compiler, power source) and reconciles the run against the truth log.
+- **Sleep prevention.** On macOS the run script holds a `caffeinate -i` assertion for as long as it runs. This was added after a real failure: during the first baseline set the laptop idle-slept 8.5 s into one run for 351 s (confirmed in `pmset -g log`), freezing both processes while the clocks kept running. The reconciliation now also fails any run with a gap over 1 s between the probe's clock samples, so a stalled run cannot pass silently.
+
+### Clocks used by the analysis
+
+The probe timestamps with `steady_clock`, the same clock as the exchange's internal truth log, so on one host the two logs are directly comparable. `exchange_ts` is UTC with 1 µs resolution on macOS. Rules:
+
+1. Round trips use only the probe clock.
+2. Timing structure inside the exchange (gaps, phases) uses only differences of `exchange_ts`.
+3. One-way times mix the two clocks and are only a labelled cross-check. The probe logs `(steady, utc, steady)` every 100 ms in `clock.csv` to map between them; the baseline measured UTC drifting against the steady clock by about 16 ppm.
+
+### E0 baseline (milestone 3)
+
+Open loop: trial `i` starts at `t_i` with exponential gaps (mean 2 ms), sends a 1-lot buy limit order from session `i mod 4` at a uniform random price in 1000–1999, and cancels it at `t_i + 200 µs`. All orders are buys, so they never trade, and every order is cancelled, so the book stays empty and the exchange idle. 20,000 trials per run; the first 500 are marked warm-up and excluded from statistics. Five runs (seeds 1–5), each against a fresh exchange. Open loop is used because send times must not depend on the exchange's responses: they must hit random phases of any periodic process (needed by milestone 4), and a closed loop hides latency spikes by waiting them out. Results: `reports/baseline.md`.
 
 ### Experiment catalogue
 
@@ -250,11 +265,27 @@ Each experiment targets one behavior and has a control: the same experiment agai
 
 ### Log schema
 
-`orders.csv`, one row per message sent or received:
+Each run directory `runs/<set_id>/<run_id>/` holds:
 
-`run_id, experiment, trial, arm, session_id, dir (send|recv), msg_type, client_seq, exchange_seq, client_order_id, exchange_order_id, match_id, price, qty, leaves_qty, reason, exchange_ts_ns, local_pre_ns, local_post_ns, read_id`
+| File | Contents |
+|---|---|
+| `meta.json` | Commands, git commit and dirty flag, probe parameters, seed, OS, CPU, compiler, power source, exchange config path and SHA-256 |
+| `schedule.csv` | `trial, arm, session_id, planned_ns, action, client_order_id, price, qty, side, warmup` (`planned_ns` relative to the run's start `t0`, which is in `probe_meta.json`) |
+| `orders.csv` | One row per order-entry message sent or received, merged in time order (below) |
+| `md.csv` | `read_id, local_ns, feed_seq, msg_type, exchange_ts_ns, price, qty, side, match_id`; one row per market data message (`B` book update, `T` trade, `H` heartbeat packet). `feed_seq` is the message's own sequence number |
+| `clock.csv` | `steady_before_ns, utc_ns, steady_after_ns` |
+| `probe_summary.txt`, `probe_meta.json` | Status, counts, buffer overflows, sender lateness; probe parameters |
+| `reconcile.txt` | Result of `analysis/reconcile.py` |
+| `truth/` | The exchange's internal log. Only reconciliation and the clearly labelled truth-log section of a report may read it; hidden-behavior analyses and blind mode may not |
 
-`md.csv`: `feed_seq, msg_type, exchange_ts_ns, price, qty, side, match_id, local_ns, read_id`.
+`orders.csv` columns:
+
+`run_id, experiment, trial, arm, session_id, dir, msg_type, client_seq, client_order_id, price, qty, exchange_seq, exchange_ts_ns, exchange_order_id, match_id, leaves_qty, reason, ack_type, planned_ns, t_pre_ns, t_post_ns, t_recv_ns, read_id`
+
+- Sent rows (`dir = send`, `msg_type` L/Q/O/X/M) fill `client_seq`, `client_order_id`, `price`, `qty` where the message has them, plus `planned_ns` (absolute steady ns; empty for Logon/Logout), `t_pre_ns` and `t_post_ns` (clock just before `send()` and just after it returned).
+- Received rows (`dir = recv`, `msg_type` G/A/J/F/C) fill the exchange fields the message carries, plus `t_recv_ns` (clock just after `recv()` returned) and `read_id`. `qty` is the fill quantity on F and the cancelled quantity on C; `reason` is the reject reason on J, the cancel reason on C, and the logon status on G.
+- `trial` is found for received rows by matching `(session, client_order_id)` against the schedule; it is empty for Logon/Logout traffic.
+- `read_id` numbers each `recv()`. Every message from one read shares it: their arrival order is known but their arrival times can't be separated.
 
 ## 9. Analysis and blind mode
 
@@ -295,6 +326,9 @@ The parameter ranges for blind draws will be set after milestones 4 and 5 measur
 | `ExchangeCore` | Ack, fill and leaves-qty bookkeeping, ID mapping, sequence and session rejects, cancel on disconnect, market data levels. Fake clock and scripted input | Unit, deterministic |
 | Policies | Batching windows and overrun, delay as a function of depth, throttle in both modes, every tie-break rule keeping per-session order | Unit with fake clock |
 | Integration | Start `obexchange` on loopback. Scripted scenarios (logon rules, sequence and field rejects, a cross between sessions, FOK/IOC, modify, cancel on disconnect, logout), then a *lockstep* replay: a generated order flow is sent from three sessions one message at a time, waiting for all responses before the next, so the processing order is known and the same flow can be applied to a local `ob::OrderBook`. Every Ack, Reject, CancelAck and Fill must match it field by field. Also: sequence numbers have no gaps, timestamps never go backwards, every `match_id` has two fills and one market data trade, the feed has no gaps, the market data book equals the local book, and it is empty once all sessions disconnect. The script then stops the exchange with SIGINT and checks it wrote the truth log and printed nothing to stderr | `make integration` (ASan exchange), `make tsan` (TSan exchange) |
+| Probe | Schedule is deterministic per seed, sorted, a cancel always follows its order, gaps pass a distribution check, the C++ draws are portable; CSV writers have fixed columns and correct merge order | `make test` |
+| Probe vs truth log | A short E0 run reconciled against the exchange's truth log: every message sent once, seen once at the gateway, answered once; sequence numbers and timestamps agree; times along the path are in causal order; no stalls | `make integration-probe` |
+| Analysis | Percentiles, bootstrap, trial joins and the periodicity scan on hand-built data with known answers | `make pytest` |
 | Thread safety | Ring stress test and the full integration run under ThreadSanitizer | `make tsan` |
 
 Every new test target is also added to CI on `ubuntu-latest` and `macos-latest`.
@@ -304,9 +338,10 @@ Every new test target is also added to CI on `ubuntu-latest` and `macos-latest`.
 ```
 include/orderbook/, src/          existing engine (unchanged)
 include/exchange/, src/exchange/  protocol, core, policies, runtime, ring
-src/probe/, apps/probe.cpp        probe
+include/probe/, src/probe/,
+apps/probe.cpp                    probe
 apps/exchange.cpp                 exchange binary
-tests/                            existing tests + test_exchange.cpp + integration
+tests/                            existing tests + test_exchange.cpp + test_probe.cpp + integration
 configs/                          example configs, one per behavior
 analysis/                         Python package, requirements.txt, score_blind.py
 reports/                          generated reports (committed with their run metadata)
@@ -315,12 +350,14 @@ runs/, blind/                     run outputs (gitignored)
 
 | Command | Does |
 |---|---|
-| `make test` | Existing tests plus exchange unit tests, ASan + UBSan |
-| `make integration` | Exchange plus integration client round-trip check (the probe joins in milestone 3) |
+| `make test` | Existing tests plus exchange and probe unit tests, ASan + UBSan |
+| `make integration` | Exchange plus integration client round-trip check |
+| `make integration-probe` | Short E0 run (ASan exchange and probe) reconciled against the truth log |
+| `make pyenv` / `make pytest` | Create `.venv` from `analysis/requirements.txt` / run the analysis unit tests |
+| `make baseline-runs` | The five E0 runs (seeds 1–5) into `runs/<set>/` |
 | `make tsan` | Ring stress test and integration run under ThreadSanitizer |
-| `make pyenv` | Creates `.venv` from `analysis/requirements.txt` |
-| `make experiment EXP=batching CONF=configs/batching.conf` | Starts the exchange, runs the experiment, writes `runs/<id>/` |
-| `make report EXP=batching RUN=runs/<id>` | Generates `reports/batching.md` |
+| `make experiment EXP=<name> SEED=<s>` | Starts the exchange, runs the experiment, writes `runs/<set>/<run_id>/` |
+| `make report EXP=baseline [RUNSET=runs/<set>]` | Generates `reports/baseline.md` from the newest set (or the one named) |
 | `make blind SEED=<s>` | Blind trial end to end, scored at the end |
 
 ## 12. Known limitations (stated up front)

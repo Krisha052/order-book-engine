@@ -21,6 +21,13 @@ jobs:
           # Newer Ubuntu kernels use more mmap randomness than TSan supports.
           if [ "$(uname)" = "Linux" ]; then sudo sysctl vm.mmap_rnd_bits=28; fi
           make tsan
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Probe integration (short E0 run reconciled against the truth log)
+        run: make integration-probe
+      - name: Analysis tests
+        run: make pytest
       - name: Release build
         run: make all
       - name: Smoke benchmark
