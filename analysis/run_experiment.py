@@ -132,12 +132,13 @@ def stop_exchange(proc) -> int:
 def run_one(args, set_dir: Path, seed: int) -> bool:
     config_rel, probe_exp = EXPERIMENTS[args.exp]
     config = REPO / config_rel
-    run_id = f"{args.exp}_s{seed}"
+    run_id = f"{args.exp}_s{seed}" + (f"_{args.label}" if args.label else "")
     run_dir = set_dir / run_id
     run_dir.mkdir(parents=True)
 
     proc, ex_cmd, order_port, md_port = start_exchange(
-        args.exchange, config, run_dir / "truth", run_dir / "exchange.out", ["--max-orders", "200000"])
+        args.exchange, config, run_dir / "truth", run_dir / "exchange.out",
+        ["--max-orders", "200000"] + shlex.split(args.exchange_args))
     probe_cmd = [args.probe, "--experiment", probe_exp, "--order-port", str(order_port),
                  "--md-port", str(md_port), "--out", rel(run_dir), "--run-id", run_id,
                  "--seed", str(seed)] + args.probe_args
@@ -151,6 +152,7 @@ def run_one(args, set_dir: Path, seed: int) -> bool:
         "set_id": set_dir.name,
         "experiment": args.exp,
         "seed": seed,
+        "label": args.label,
         "started_utc": t_start.isoformat(timespec="seconds"),
         "command": " ".join(shlex.quote(a) for a in ["python3", "-m", "analysis.run_experiment"] + sys.argv[1:]),
         "exchange_cmd": " ".join(shlex.quote(a) for a in ex_cmd),
@@ -194,6 +196,8 @@ def main() -> int:
     ap.add_argument("--exchange", default="bin/obexchange")
     ap.add_argument("--probe", default="bin/obprobe")
     ap.add_argument("--out", default="runs")
+    ap.add_argument("--exchange-args", default="", help="extra obexchange flags, e.g. '--io-mode spin'")
+    ap.add_argument("--label", default="", help="variant label, appended to run ids and kept in meta.json")
     ap.add_argument("--pause-s", type=float, default=2.0, help="idle time between runs")
     ap.add_argument("probe_args", nargs=argparse.REMAINDER,
                     help="after --, extra obprobe flags (e.g. -- --trials 1000)")

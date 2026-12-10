@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
@@ -53,6 +54,11 @@ struct Options {
   std::int64_t start_delay_ms = 100;
   std::int64_t drain_timeout_ms = 3000;
   int sender_cpu = -1, receiver_cpu = -1;
+  // How the sender waits for each planned time (investigation of CPU
+  // contention): "spin" busy-waits the whole gap (default); "sleep" sleeps
+  // until 300 us before the target and spins only the last stretch, so the
+  // sender is off-CPU most of the time.
+  std::string sender_wait = "spin";
 };
 
 [[noreturn]] void usage(const char* msg) {
@@ -90,11 +96,13 @@ Options parse(int argc, char** argv) {
     else if (a == "--drain-timeout-ms") o.drain_timeout_ms = num();
     else if (a == "--sender-cpu") o.sender_cpu = static_cast<int>(num());
     else if (a == "--receiver-cpu") o.receiver_cpu = static_cast<int>(num());
+    else if (a == "--sender-wait") o.sender_wait = v;
     else usage(("unknown option " + a).c_str());
   }
   if (o.experiment != "baseline") usage("only --experiment baseline exists so far (E0)");
   if (!o.order_port || !o.md_port || o.out.empty()) usage("--order-port, --md-port and --out are required");
   if (const std::string e = validate(o.e0); !e.empty()) usage(e.c_str());
+  if (o.sender_wait != "spin" && o.sender_wait != "sleep") usage("--sender-wait must be spin or sleep");
   if (o.run_id.empty()) o.run_id = std::filesystem::path(o.out).filename().string();
   return o;
 }
@@ -362,8 +370,13 @@ void Probe::sender_main() {
   clock_.push(sample_clock());
   std::int64_t next_clock = t0 + 100'000'000;
   std::uint8_t buf[kMaxMessageSize];
+  const bool sleep_wait = opt_.sender_wait == "sleep";
   for (const Action& a : schedule_) {
     const std::int64_t target = t0 + a.planned_ns;
+    if (sleep_wait) {
+      const std::int64_t ahead = target - steady_ns() - 300'000;
+      if (ahead > 0) std::this_thread::sleep_for(std::chrono::nanoseconds(ahead));
+    }
     for (;;) {
       const std::int64_t now = steady_ns();
       if (now >= target) break;
@@ -478,10 +491,10 @@ bool Probe::write_outputs(const std::string& status) {
                  "{\n  \"run_id\": \"%s\",\n  \"experiment\": \"%s\",\n  \"seed\": %" PRIu64
                  ",\n  \"trials\": %u,\n  \"mean_gap_us\": %.3f,\n  \"cancel_offset_us\": %.3f,\n"
                  "  \"sessions\": %u,\n  \"session_ids\": [%s],\n  \"warmup\": %u,\n  \"price_lo\": %" PRId64
-                 ",\n  \"price_hi\": %" PRId64 ",\n  \"t0_steady_ns\": %" PRId64 ",\n  \"status\": \"%s\"\n}\n",
+                 ",\n  \"price_hi\": %" PRId64 ",\n  \"t0_steady_ns\": %" PRId64 ",\n  \"sender_wait\": \"%s\",\n  \"status\": \"%s\"\n}\n",
                  info_.run_id.c_str(), info_.experiment.c_str(), p.seed, p.trials, p.mean_gap_us,
                  p.cancel_offset_us, p.sessions, sids.c_str(), p.warmup, p.price_lo, p.price_hi, info_.t0,
-                 status.c_str());
+                 opt_.sender_wait.c_str(), status.c_str());
     std::fclose(f);
   } else {
     ok = false;

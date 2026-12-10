@@ -60,6 +60,13 @@ int main(int argc, char** argv) {
     else if (a == "--truth-capacity") cfg.truth_capacity = num(val());
     else if (a == "--io-cpu") cfg.io_cpu = static_cast<int>(num(val()));
     else if (a == "--engine-cpu") cfg.engine_cpu = static_cast<int>(num(val()));
+    else if (a == "--io-mode") {
+      cfg.io_mode = val();
+      if (cfg.io_mode != "poll" && cfg.io_mode != "poll-cached" && cfg.io_mode != "spin") {
+        std::fprintf(stderr, "--io-mode must be poll, poll-cached or spin\n");
+        return 2;
+      }
+    }
     else usage(("unknown option " + a).c_str());
   }
 

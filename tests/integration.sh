@@ -12,7 +12,7 @@ OUT=build/integration
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
-"$EXCHANGE" --order-port 0 --md-port 0 --truth-dir "$OUT/truth" --max-orders 200000 \
+"$EXCHANGE" --order-port 0 --md-port 0 --truth-dir "$OUT/truth" --max-orders 200000 ${EXCHANGE_ARGS:-} \
   >"$OUT/exchange.out" 2>"$OUT/exchange.err" &
 EX_PID=$!
 trap 'kill -9 $EX_PID 2>/dev/null || true' EXIT

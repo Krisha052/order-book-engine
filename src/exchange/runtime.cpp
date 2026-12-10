@@ -149,6 +149,9 @@ struct Exchange::Impl {
   std::unordered_set<std::uint32_t> active_sessions;
   std::uint64_t next_conn_id = 1;
   std::uint64_t next_msg_id = 1;
+  bool pfds_dirty = true;           // poll-cached: connection set or interest changed
+  std::uint64_t io_iterations = 0;  // I/O loop passes, for the mean loop period
+  std::int64_t io_t_start = 0, io_t_end = 0;
   std::vector<sockaddr_in> subscribers;
   MdPacketBuilder md;
   bool md_open = false;
@@ -189,20 +192,42 @@ struct Exchange::Impl {
     pfd_slot.reserve(conns.size() + 2);
     last_md_send = steady_ns();
 
+    const int mode = cfg.io_mode == "spin" ? 2 : cfg.io_mode == "poll-cached" ? 1 : 0;
+    bool last_can_read = true;
+    io_t_start = steady_ns();
     while (!stop.load(std::memory_order_relaxed)) {
-      pfds.clear();
-      pfd_slot.clear();
-      pfds.push_back({listen_fd, POLLIN, 0});
-      pfds.push_back({md_fd, POLLIN, 0});
+      ++io_iterations;
       const bool can_read = inbound.free_space() >= kInboundReserve;
-      for (std::size_t i = 0; i < conns.size(); ++i) {
-        const Conn& c = conns[i];
-        if (!c.open) continue;
-        short ev = 0;
-        if (can_read && !c.logout_pending && !c.close_after_flush) ev |= POLLIN;
-        if (c.woff < c.wbuf.size()) ev |= POLLOUT;
-        pfds.push_back({c.fd, ev, 0});
-        pfd_slot.push_back(i);
+      if (mode == 2) {
+        if ((io_iterations & 1023) == 0) {
+          accept_all();
+          read_subscriptions();
+        }
+        if (can_read)
+          for (std::size_t i = 0; i < conns.size(); ++i) {
+            const Conn& c = conns[i];
+            if (c.open && !c.logout_pending && !c.close_after_flush) read_conn(i);
+          }
+        after_reads();
+        continue;
+      }
+      if (mode == 0 || pfds_dirty || can_read != last_can_read) {
+        pfds.clear();
+        pfd_slot.clear();
+        pfds.push_back({listen_fd, POLLIN, 0});
+        pfds.push_back({md_fd, POLLIN, 0});
+        for (std::size_t i = 0; i < conns.size(); ++i) {
+          const Conn& c = conns[i];
+          if (!c.open) continue;
+          short ev = 0;
+          if (can_read && !c.logout_pending && !c.close_after_flush) ev |= POLLIN;
+          // poll-cached leaves out POLLOUT: flush() is tried every iteration anyway.
+          if (mode == 0 && c.woff < c.wbuf.size()) ev |= POLLOUT;
+          pfds.push_back({c.fd, ev, 0});
+          pfd_slot.push_back(i);
+        }
+        pfds_dirty = false;
+        last_can_read = can_read;
       }
 
       if (poll(pfds.data(), static_cast<nfds_t>(pfds.size()), 0) > 0) {
@@ -214,18 +239,22 @@ struct Exchange::Impl {
           if (pfds[k].revents & (POLLIN | POLLHUP | POLLERR)) read_conn(pfd_slot[k - 2]);
         }
       }
-
-      drain_outbound();
-      for (std::size_t i = 0; i < conns.size(); ++i) {
-        Conn& c = conns[i];
-        if (!c.open) continue;
-        if (c.woff < c.wbuf.size()) flush(i);
-        if (c.open && c.close_after_flush && c.woff == c.wbuf.size()) close_conn(i);
-      }
-      heartbeat();
+      after_reads();
     }
+    io_t_end = steady_ns();
     for (std::size_t i = 0; i < conns.size(); ++i)
       if (conns[i].open) ::close(conns[i].fd);
+  }
+
+  void after_reads() {
+    drain_outbound();
+    for (std::size_t i = 0; i < conns.size(); ++i) {
+      Conn& c = conns[i];
+      if (!c.open) continue;
+      if (c.woff < c.wbuf.size()) flush(i);
+      if (c.open && c.close_after_flush && c.woff == c.wbuf.size()) close_conn(i);
+    }
+    heartbeat();
   }
 
   void accept_all() {
@@ -252,6 +281,7 @@ struct Exchange::Impl {
       c = Conn{};
       c.fd = fd;
       c.open = true;
+      pfds_dirty = true;
       c.conn_id = next_conn_id++;
       c.wbuf.reserve(64 * 1024);
       io_events.push({steady_ns(), c.conn_id, slot, 'A'});
@@ -324,6 +354,7 @@ struct Exchange::Impl {
           rec.outcome = kLogonOk;
         } else {
           c.close_after_flush = true;
+          pfds_dirty = true;
           rec.outcome = kLogonRefused;
           rec.reason = status;
         }
@@ -341,6 +372,7 @@ struct Exchange::Impl {
       rec.msg_type = kLogout;
       if (!c.logged_on) {
         c.close_after_flush = true;
+        pfds_dirty = true;
         rec.outcome = kGwRejected;
       } else {
         InMsg in;
@@ -348,6 +380,7 @@ struct Exchange::Impl {
         fill_route(in, slot, msg_id, t);
         push_inbound(in);
         c.logout_pending = true;
+        pfds_dirty = true;
         rec.outcome = kLogoutForwarded;
       }
       gw_in.push(rec);
@@ -515,7 +548,10 @@ struct Exchange::Impl {
           write_msg(slot, o.msg_id, x);
           break;
         }
-        case OutMsg::kCloseConn: conns[slot].close_after_flush = true; break;
+        case OutMsg::kCloseConn:
+          conns[slot].close_after_flush = true;
+          pfds_dirty = true;
+          break;
         default: break;
       }
     }
@@ -597,6 +633,7 @@ struct Exchange::Impl {
     c.open = false;
     c.fd = -1;
     c.wbuf = {};
+    pfds_dirty = true;
     c.reader = FrameReader{};
   }
 
@@ -699,16 +736,18 @@ void Exchange::run(const std::atomic<bool>& stop) {
 
 std::string Exchange::summary() const {
   const Impl& s = *impl_;
-  char buf[512];
+  char buf[640];
   std::snprintf(buf, sizeof(buf),
                 "engine_msgs=%zu gw_in=%zu gw_out=%zu outbound_stalls=%zu table_grows=%zu "
-                "md_packets=%llu md_heartbeats=%llu dropped_to_closed_conn=%llu truth_dropped=%zu",
+                "md_packets=%llu md_heartbeats=%llu dropped_to_closed_conn=%llu truth_dropped=%zu "
+                "io_mode=%s io_iterations=%llu io_loop_ns=%lld",
                 s.engine.rows.size() + s.engine.dropped, s.gw_in.rows.size() + s.gw_in.dropped,
                 s.gw_out.rows.size() + s.gw_out.dropped, s.stalls.rows.size() + s.stalls.dropped,
                 s.core.table_grows(), static_cast<unsigned long long>(s.md_packets),
                 static_cast<unsigned long long>(s.md_heartbeats),
                 static_cast<unsigned long long>(s.dropped_to_dead_conn),
-                s.gw_in.dropped + s.gw_out.dropped + s.engine.dropped + s.stalls.dropped);
+                s.gw_in.dropped + s.gw_out.dropped + s.engine.dropped + s.stalls.dropped, s.cfg.io_mode.c_str(),
+                static_cast<unsigned long long>(s.io_iterations), static_cast<long long>(s.io_t_end - s.io_t_start));
   return buf;
 }
 
