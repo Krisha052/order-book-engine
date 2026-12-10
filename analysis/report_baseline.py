@@ -99,6 +99,7 @@ def main() -> int:
     md.append(f"- Git commit: {', '.join(commits)}")
     md.append(f"- Machine: {m0['cpu']}, {m0['platform']}; compiler: {m0['compiler']}")
     md.append(f"- Power: {', '.join(sorted({r['meta'].get('power_source', 'unknown') for r in runs}))}; "
+              f"Low Power Mode: {', '.join(sorted({r['meta'].get('low_power_mode', 'not recorded') for r in runs}))}; "
               f"sleep prevented during runs: "
               f"{'yes' if all(r['meta'].get('sleep_prevented') for r in runs) else 'NO'}")
     md.append(f"- Exchange config: `{m0['exchange_config']}` (SHA-256 `{m0['exchange_config_sha256'][:16]}…`)")

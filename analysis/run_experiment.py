@@ -81,6 +81,14 @@ def power_source() -> str:
     return "unknown"
 
 
+def low_power_mode() -> str:
+    """macOS Low Power Mode lowers CPU performance on purpose; record it."""
+    if sys.platform == "darwin":
+        m = re.search(r"lowpowermode\s+(\d)", sh(["pmset", "-g"]))
+        return {"0": "off", "1": "on"}.get(m.group(1), "unknown") if m else "unknown"
+    return "n/a"
+
+
 def prevent_sleep():
     """Hold a sleep-prevention assertion for as long as this process lives.
     A machine that idle-sleeps mid-run freezes both processes while the
@@ -159,6 +167,7 @@ def run_one(args, set_dir: Path, seed: int) -> bool:
         "compiler": sh(["c++", "--version"]).splitlines()[0] if sh(["c++", "--version"]) else "",
         "python": platform.python_version(),
         "power_source": power_source(),
+        "low_power_mode": low_power_mode(),
         "sleep_prevented": args.sleep_guard,
     }
     pm = run_dir / "probe_meta.json"
