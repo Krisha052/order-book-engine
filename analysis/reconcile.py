@@ -17,8 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
-LINKS = ["probe_send>gateway_in", "gateway_in>engine_start", "engine_start>engine_end",
-         "engine_end>gateway_out", "gateway_out>probe_recv"]
+LINKS = ["probe_send>gateway_in", "gateway_in>engine_dequeue", "engine_dequeue>engine_start",
+         "engine_start>engine_end", "engine_end>gateway_out", "gateway_out>probe_recv"]
 
 
 @dataclass
@@ -125,7 +125,7 @@ def reconcile(run_dir: Path) -> Result:
         if rv["exchange_ts_ns"] != out["exchange_ts_ns"] or rv["exchange_seq"] != out["exchange_seq"] \
                 or e["exchange_ts_ns"] != out["exchange_ts_ns"]:
             ts_mismatch += 1
-        chain = [int(s["t_pre_ns"]), int(g["t_gw_in_ns"]), int(e["t_engine_start_ns"]),
+        chain = [int(s["t_pre_ns"]), int(g["t_gw_in_ns"]), int(e["t_dequeue_ns"]), int(e["t_engine_start_ns"]),
                  int(e["t_engine_end_ns"]), int(out["t_gw_out_ns"]), int(rv["t_recv_ns"])]
         for i, (a, b) in enumerate(zip(chain, chain[1:])):
             if a > b:
@@ -136,15 +136,40 @@ def reconcile(run_dir: Path) -> Result:
     r.add("every message processed by the engine and answered", no_engine == 0 and no_out == 0,
           f"no_engine={no_engine} no_response={no_out}")
     r.add("probe and truth log agree on exchange_seq and exchange_ts", ts_mismatch == 0, f"{ts_mismatch} differ")
-    r.add("timestamps in causal order (probe send <= gateway in <= engine <= gateway out <= probe recv)",
+    r.add("timestamps in causal order (probe send <= gateway in <= engine dequeue <= engine <= gateway out "
+          "<= probe recv)",
           order_viol == 0, f"{order_viol} violations" + (f": {dict(viol_links)}" if viol_links else ""))
+
+    # 4b. Micro-batching (behavior (a)): every message the engine processed was
+    # dequeued inside its batch's window and processed after the boundary.
+    tsum = kv_file(tdir / "summary.txt")
+    batching = tsum.get("batch_enabled") == "1"
+    batches = {b["batch_id"]: b for b in read_csv(tdir / "batches.csv")}
+    eng_rows = list(engine.values())
+    if batching:
+        bad_member = no_batch = 0
+        for e in eng_rows:
+            b = batches.get(e["batch_id"])
+            if b is None:
+                no_batch += 1
+                continue
+            boundary, n = int(b["boundary_ns"]), int(b["interval_ns"])
+            if not (boundary - n <= int(e["t_dequeue_ns"]) < boundary <= int(e["t_engine_start_ns"])):
+                bad_member += 1
+        counted = sum(int(b["n_msgs"]) for b in batches.values())
+        r.add("batching: every message dequeued inside its batch's window and processed after its boundary",
+              bad_member == 0 and no_batch == 0 and counted == len(eng_rows),
+              f"{len(batches)} batches, {bad_member} outside, {no_batch} without a batch, "
+              f"{counted} counted vs {len(eng_rows)} processed")
+    else:
+        r.add("no batching: no batch records and no batch ids", not batches
+              and all(e["batch_id"] == "-1" for e in eng_rows), f"{len(batches)} batches")
 
     # 5. Exchange health.
     stalls = read_csv(tdir / "outbound_stalls.csv")
     grows = [e for e in read_csv(tdir / "events.csv") if e["kind"] == "G"]
     r.add("no outbound stalls", len(stalls) == 0, f"{len(stalls)}")
     r.add("no order-table growth", len(grows) == 0, f"{len(grows)}")
-    tsum = kv_file(tdir / "summary.txt")
     r.add("truth log complete", tsum.get("truth_dropped") == "0", f"truth_dropped={tsum.get('truth_dropped')}")
 
     # 6. No stall: the probe samples its clocks every 100 ms while idle. A gap

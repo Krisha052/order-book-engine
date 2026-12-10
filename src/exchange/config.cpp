@@ -101,7 +101,6 @@ ConfigResult load_config(const std::string& path) {
 
 std::vector<std::string> unimplemented_features(const HiddenConfig& c) {
   std::vector<std::string> e;
-  if (c.batch_enabled) e.push_back("batch.enabled: micro-batching is not implemented yet (milestone 4)");
   if (c.delay_enabled) e.push_back("delay.enabled: queuing delay is not implemented yet (milestone 5)");
   if (c.throttle_enabled) e.push_back("throttle.enabled: rate throttle is not implemented yet (milestone 5)");
   if (c.tiebreak_rule != "arrival") e.push_back("tiebreak.rule: tie-breaking is not implemented yet (milestone 5)");

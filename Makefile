@@ -22,7 +22,7 @@ VPY     := $(VENV)/bin/python
 EXP     ?= baseline
 SEED    ?= 1
 
-.PHONY: all test integration integration-probe tsan bench clean probe pyenv pytest experiment baseline-runs report
+.PHONY: all test integration integration-batch integration-probe tsan bench clean probe pyenv pytest experiment baseline-runs batching-sweep report
 
 all: bin/obbench bin/obgen bin/obreplay bin/obexchange bin/obprobe
 
@@ -84,15 +84,22 @@ test: bin/obtests bin/obxtests bin/obptests
 integration: bin/obexchange-asan bin/obitest
 	./tests/integration.sh ./bin/obexchange-asan
 
+# The same lockstep integration test against an exchange batching every 500 us.
+integration-batch: bin/obexchange-asan bin/obitest
+	EXCHANGE_ARGS="--config configs/batch_500.conf" ./tests/integration.sh ./bin/obexchange-asan
+
 # ThreadSanitizer: ring stress test, then the integration run against a TSan exchange.
 tsan: bin/obxtests-tsan bin/obexchange-tsan bin/obitest
 	./bin/obxtests-tsan ring_
 	./tests/integration.sh ./bin/obexchange-tsan
+	EXCHANGE_ARGS="--config configs/batch_500.conf" ./tests/integration.sh ./bin/obexchange-tsan
 
 # Short E0 run (ASan exchange and probe) reconciled against the truth log.
 integration-probe: bin/obexchange-asan bin/obprobe-asan
 	$(PY) -m analysis.run_experiment --exp baseline --seeds 1 --out build/probe_itest \
 	  --exchange bin/obexchange-asan --probe bin/obprobe-asan -- --trials 1000 --warmup 50 --mean-gap-us 500
+	$(PY) -m analysis.run_experiment --exp pairs --seeds 1 --out build/probe_itest --config configs/batch_500.conf \
+	  --exchange bin/obexchange-asan --probe bin/obprobe-asan -- --pairs-per-delta 10 --warmup-pairs 5 --pair-gap-us 1000
 
 # ---------------------------------------------------------------- experiments and analysis
 
@@ -111,6 +118,10 @@ experiment: bin/obexchange bin/obprobe
 
 baseline-runs: bin/obexchange bin/obprobe
 	$(PY) -m analysis.run_experiment --exp baseline --seeds 1,2,3,4,5
+
+# Milestone 4: 8 intervals x 3 replicates + 6 controls, each an E0 run and a pairs run (~35 min).
+batching-sweep: bin/obexchange bin/obprobe
+	$(PY) -m analysis.batching_sweep
 
 # Uses the newest run set of $(EXP) unless RUNSET=runs/<set> is given.
 report: pyenv

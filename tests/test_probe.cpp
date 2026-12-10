@@ -1,5 +1,6 @@
 // Unit tests for the probe: schedule generation and log writing.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -235,6 +236,57 @@ TEST(md_and_schedule_and_clock_csv) {
   std::remove(mp.c_str());
   std::remove(sp.c_str());
   std::remove(cp.c_str());
+}
+
+TEST(pairs_schedule_structure) {
+  PairsParams p;
+  p.seed = 9;
+  p.pairs_per_delta = 30;
+  p.deltas = 5;
+  p.delta_lo_us = 10;
+  p.delta_hi_us = 1000;
+  p.warmup_pairs = 7;
+  const auto grid = pair_deltas_ns(p);
+  CHECK_EQ(grid.size(), 5u);
+  CHECK_EQ(grid.front(), 10'000);
+  CHECK_EQ(grid.back(), 1'000'000);
+  CHECK_EQ(grid[2], 100'000);  // log spacing
+  const auto s = make_pairs_schedule(p);
+  const std::size_t pairs = 5 * 30 + 7;
+  CHECK_EQ(s.size(), 4 * pairs);
+  for (std::size_t i = 1; i < s.size(); ++i) CHECK(s[i - 1].planned_ns <= s[i].planned_ns);
+  std::map<std::uint32_t, const Action*> order, cancel;
+  for (const Action& a : s) (a.action == 'O' ? order : cancel)[a.trial] = &a;
+  CHECK_EQ(order.size(), 2 * pairs);
+  std::map<std::int64_t, int> per_delta;
+  std::int64_t prev_end = 0;
+  for (std::uint32_t k = 0; k < pairs; ++k) {
+    const Action& a = *order[2 * k];
+    const Action& b = *order[2 * k + 1];
+    const std::int64_t d = b.planned_ns - a.planned_ns;
+    CHECK(std::find(grid.begin(), grid.end(), d) != grid.end());
+    CHECK(a.session != b.session);
+    CHECK(a.warmup == (k < 7) && b.warmup == a.warmup);
+    CHECK(a.planned_ns > prev_end);  // the next pair starts after the previous cancels
+    CHECK_EQ(cancel[2 * k]->planned_ns, b.planned_ns + 200'000);
+    CHECK_EQ(cancel[2 * k + 1]->planned_ns, b.planned_ns + 200'000);
+    prev_end = b.planned_ns + 200'000;
+    if (k >= 7) ++per_delta[d];
+  }
+  CHECK_EQ(per_delta.size(), 5u);
+  for (const auto& [d, n] : per_delta) CHECK_EQ(n, 30);
+  const auto again = make_pairs_schedule(p);
+  CHECK(again.size() == s.size() && again.back().planned_ns == s.back().planned_ns);
+}
+
+TEST(pairs_validate) {
+  PairsParams p;
+  CHECK(validate(p).empty());
+  p.sessions = 1;
+  CHECK(!validate(p).empty());  // needs two sessions
+  p = PairsParams{};
+  p.delta_hi_us = 0.5;
+  CHECK(!validate(p).empty());
 }
 
 int main(int argc, char** argv) { return harness::run_tests(argc, argv); }

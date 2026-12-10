@@ -16,6 +16,8 @@ jobs:
         run: make test
       - name: Integration (ASan exchange over loopback)
         run: make integration
+      - name: Integration against a batching exchange (500 us windows)
+        run: make integration-batch
       - name: ThreadSanitizer
         run: |
           # Newer Ubuntu kernels use more mmap randomness than TSan supports.

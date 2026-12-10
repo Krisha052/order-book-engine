@@ -20,6 +20,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "exchange/batcher.hpp"
 #include "exchange/clock.hpp"
 #include "exchange/protocol.hpp"
 #include "exchange/spsc_ring.hpp"
@@ -91,9 +92,22 @@ enum GwOutcome : std::uint8_t { kForwarded, kGwRejected, kLogonOk, kLogonRefused
 struct EngineRecord {
   std::uint64_t msg_id, conn_id, exchange_ts;
   std::int64_t t_gw_in, t_engine_start, t_engine_end;
-  std::uint32_t inbound_depth;  // messages still waiting in the ring at start
+  std::uint32_t inbound_depth;  // messages still waiting (ring, plus the rest of the batch) at start
   std::uint32_t n_out;
   std::uint8_t kind;
+  std::int64_t t_dequeue;  // taken off the inbound ring (= t_engine_start when not batching)
+  std::int64_t batch_id;   // -1 when not batching
+};
+
+// One row per micro-batch (behavior (a)), written by the engine thread.
+struct BatchRecord {
+  std::int64_t batch_id, window;
+  std::int64_t boundary;      // steady ns: end of the window, when the batch became due
+  std::int64_t t_start;       // steady ns: processing started
+  std::uint64_t utc_start;    // UTC ns read at t_start (to relate boundaries to exchange_ts)
+  std::int64_t t_end;         // steady ns: processing finished
+  std::uint32_t n_msgs;
+  bool overrun;               // finished after the next boundary
 };
 
 // One row per order-entry message written to a connection's buffer.
@@ -166,6 +180,9 @@ struct Exchange::Impl {
   TruthTable<EngineRecord> engine;    // engine thread
   TruthTable<StallRecord> stalls;     // engine thread
   TruthTable<EventRecord> eng_events; // engine thread
+  TruthTable<BatchRecord> batches;    // engine thread (batching only)
+  std::int64_t batch_origin = 0;      // engine thread: steady ns of window 0's start
+  std::uint64_t batch_overruns = 0;   // engine thread
   std::uint64_t md_packets = 0, md_heartbeats = 0;
 
   explicit Impl(const RuntimeConfig& c)
@@ -179,6 +196,7 @@ struct Exchange::Impl {
     stalls.reserve(c.truth_capacity);
     io_events.reserve(65536);
     eng_events.reserve(65536);
+    if (c.hidden.batch_enabled) batches.reserve(c.truth_capacity);
     subscribers.reserve(16);
   }
 
@@ -641,9 +659,12 @@ struct Exchange::Impl {
 
   void engine_loop(const std::atomic<bool>& stop) {
     tune_thread(cfg.engine_cpu);
-    std::vector<OutMsg> out;
     out.reserve(16 * 1024);
-    std::size_t grows_seen = core.table_grows();
+    grows_seen = core.table_grows();
+    if (cfg.hidden.batch_enabled) {
+      batch_loop(stop);
+      return;
+    }
     InMsg m;
     while (!stop.load(std::memory_order_relaxed)) {
       if (!inbound.pop(m)) {
@@ -652,23 +673,69 @@ struct Exchange::Impl {
       }
       const std::uint32_t depth = static_cast<std::uint32_t>(inbound.size_consumer());
       const std::int64_t t0 = steady_ns();
-      const std::uint64_t ts = utc_ns();  // exchange_ts: immediately before the engine call
-      out.clear();
-      core.handle(m, ts, out);
-      // t1 is taken when matching is done and before the results are published:
-      // once pushed, the I/O thread may write them before this thread reads the
-      // clock again. The push (and any stall, logged separately) therefore
-      // counts toward the outbound stage, which keeps the logged times causal.
-      const std::int64_t t1 = steady_ns();
-      for (const OutMsg& o : out) push_outbound(o);
-      engine.push({m.msg_id, m.conn_id, ts, m.t_gw_in, t0, t1, depth,
-                   static_cast<std::uint32_t>(out.size()), m.kind});
-      if (core.table_grows() != grows_seen) {
-        grows_seen = core.table_grows();
-        eng_events.push({t1, m.conn_id, grows_seen, 'G'});
-      }
+      process(m, depth, t0, t0, -1);
     }
   }
+
+  // Behavior (a): messages wait in the Batcher until their window's boundary.
+  // The phase is set by when this thread starts, so it differs from run to run.
+  void batch_loop(const std::atomic<bool>& stop) {
+    const std::int64_t n = static_cast<std::int64_t>(cfg.hidden.batch_interval_us) * 1000;
+    batch_origin = steady_ns();
+    Batcher<InMsg> b(batch_origin, n);
+    std::int64_t next_id = 0;
+    auto run_batch = [&] {
+      const std::int64_t window = b.window(), boundary = b.boundary();
+      auto& work = b.take();
+      const std::int64_t t_start = steady_ns();
+      const std::uint64_t utc_start = utc_ns();
+      const std::int64_t id = next_id++;
+      for (std::size_t i = 0; i < work.size(); ++i) {
+        const auto depth = static_cast<std::uint32_t>(work.size() - i - 1 + inbound.size_consumer());
+        process(work[i].msg, depth, steady_ns(), work[i].t_dequeue, id);
+      }
+      const std::int64_t t_end = steady_ns();
+      const bool overrun = t_end > boundary + n;
+      batch_overruns += overrun;
+      batches.push({id, window, boundary, t_start, utc_start, t_end, static_cast<std::uint32_t>(work.size()),
+                    overrun});
+    };
+    InMsg m;
+    while (!stop.load(std::memory_order_relaxed)) {
+      if (inbound.pop(m)) {
+        const std::int64_t t = steady_ns();
+        if (b.due(t)) run_batch();  // the boundary passed: m belongs to a later window
+        b.add(m, t);
+        continue;
+      }
+      if (b.due(steady_ns())) run_batch();
+      else cpu_relax();
+    }
+  }
+
+  // Applies one message to the core and records it. Unchanged matching logic.
+  void process(const InMsg& m, std::uint32_t depth, std::int64_t t0, std::int64_t t_dequeue,
+               std::int64_t batch_id) {
+    const std::uint64_t ts = utc_ns();  // exchange_ts: immediately before the engine call
+    out.clear();
+    core.handle(m, ts, out);
+    // t1 is taken when matching is done and before the results are published:
+    // once pushed, the I/O thread may write them before this thread reads the
+    // clock again. The push (and any stall, logged separately) therefore
+    // counts toward the outbound stage, which keeps the logged times causal.
+    const std::int64_t t1 = steady_ns();
+    for (const OutMsg& o : out) push_outbound(o);
+    engine.push({m.msg_id, m.conn_id, ts, m.t_gw_in, t0, t1, depth, static_cast<std::uint32_t>(out.size()), m.kind,
+                 t_dequeue, batch_id});
+    if (core.table_grows() != grows_seen) {
+      grows_seen = core.table_grows();
+      eng_events.push({t1, m.conn_id, grows_seen, 'G'});
+    }
+  }
+
+  // Engine thread scratch state.
+  std::vector<OutMsg> out;
+  std::size_t grows_seen = 0;
 
   // Every wait for room in the outbound ring is recorded, so later
   // milestones can rule it out (or in) as a source of delay.
@@ -736,18 +803,22 @@ void Exchange::run(const std::atomic<bool>& stop) {
 
 std::string Exchange::summary() const {
   const Impl& s = *impl_;
-  char buf[640];
+  char buf[1024];
   std::snprintf(buf, sizeof(buf),
                 "engine_msgs=%zu gw_in=%zu gw_out=%zu outbound_stalls=%zu table_grows=%zu "
                 "md_packets=%llu md_heartbeats=%llu dropped_to_closed_conn=%llu truth_dropped=%zu "
-                "io_mode=%s io_iterations=%llu io_loop_ns=%lld",
+                "io_mode=%s io_iterations=%llu io_loop_ns=%lld batch_enabled=%d batch_interval_us=%llu "
+                "batches=%zu batch_overruns=%llu",
                 s.engine.rows.size() + s.engine.dropped, s.gw_in.rows.size() + s.gw_in.dropped,
                 s.gw_out.rows.size() + s.gw_out.dropped, s.stalls.rows.size() + s.stalls.dropped,
                 s.core.table_grows(), static_cast<unsigned long long>(s.md_packets),
                 static_cast<unsigned long long>(s.md_heartbeats),
                 static_cast<unsigned long long>(s.dropped_to_dead_conn),
-                s.gw_in.dropped + s.gw_out.dropped + s.engine.dropped + s.stalls.dropped, s.cfg.io_mode.c_str(),
-                static_cast<unsigned long long>(s.io_iterations), static_cast<long long>(s.io_t_end - s.io_t_start));
+                s.gw_in.dropped + s.gw_out.dropped + s.engine.dropped + s.stalls.dropped + s.batches.dropped,
+                s.cfg.io_mode.c_str(),
+                static_cast<unsigned long long>(s.io_iterations), static_cast<long long>(s.io_t_end - s.io_t_start),
+                s.cfg.hidden.batch_enabled ? 1 : 0, static_cast<unsigned long long>(s.cfg.hidden.batch_interval_us),
+                s.batches.rows.size() + s.batches.dropped, static_cast<unsigned long long>(s.batch_overruns));
   return buf;
 }
 
@@ -775,11 +846,22 @@ void Exchange::write_truth() const {
   f = open("engine.csv");
   std::fprintf(f,
                "msg_id,conn_id,kind,t_gw_in_ns,t_engine_start_ns,t_engine_end_ns,exchange_ts_ns,"
-               "inbound_depth,n_out\n");
+               "inbound_depth,n_out,t_dequeue_ns,batch_id\n");
   for (const auto& r : s.engine.rows)
-    std::fprintf(f, "%llu,%llu,%u,%lld,%lld,%lld,%llu,%u,%u\n", (ull)r.msg_id, (ull)r.conn_id, r.kind,
+    std::fprintf(f, "%llu,%llu,%u,%lld,%lld,%lld,%llu,%u,%u,%lld,%lld\n", (ull)r.msg_id, (ull)r.conn_id, r.kind,
                  (ll)r.t_gw_in, (ll)r.t_engine_start, (ll)r.t_engine_end, (ull)r.exchange_ts,
-                 r.inbound_depth, r.n_out);
+                 r.inbound_depth, r.n_out, (ll)r.t_dequeue, (ll)r.batch_id);
+  std::fclose(f);
+
+  // Written for every run (empty unless batching) so readers need no special case.
+  f = open("batches.csv");
+  std::fprintf(f, "batch_id,window,boundary_ns,t_start_ns,utc_start_ns,t_end_ns,n_msgs,overrun,origin_ns,"
+                  "interval_ns\n");
+  const long long n_ns = static_cast<long long>(s.cfg.hidden.batch_interval_us) * 1000;
+  for (const auto& r : s.batches.rows)
+    std::fprintf(f, "%lld,%lld,%lld,%lld,%llu,%lld,%u,%d,%lld,%lld\n", (ll)r.batch_id, (ll)r.window,
+                 (ll)r.boundary, (ll)r.t_start, (ull)r.utc_start, (ll)r.t_end, r.n_msgs, r.overrun ? 1 : 0,
+                 (ll)s.batch_origin, n_ns);
   std::fclose(f);
 
   f = open("gateway_out.csv");

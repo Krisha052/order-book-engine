@@ -49,7 +49,8 @@ struct Options {
   std::uint16_t order_port = 0, md_port = 0;
   std::string out;
   std::string run_id;
-  E0Params e0;
+  E0Params e0;        // E0; also the shared fields (seed, sessions, cancel offset, prices) for pairs
+  PairsParams pairs;  // --experiment pairs
   std::uint32_t session_id_base = 101;
   std::int64_t start_delay_ms = 100;
   std::int64_t drain_timeout_ms = 3000;
@@ -67,11 +68,13 @@ struct Options {
 [[noreturn]] void usage(const char* msg) {
   if (msg) std::fprintf(stderr, "obprobe: %s\n", msg);
   std::fprintf(stderr,
-               "usage: obprobe --experiment baseline --order-port P --md-port Q --out DIR\n"
+               "usage: obprobe --experiment baseline|pairs --order-port P --md-port Q --out DIR\n"
                "  [--run-id ID] [--host 127.0.0.1] [--seed 1] [--trials 20000] [--mean-gap-us 2000]\n"
                "  [--cancel-offset-us 200] [--sessions 4] [--warmup 500] [--price-lo 1000] [--price-hi 1999]\n"
                "  [--session-id-base 101] [--drain-timeout-ms 3000] [--sender-cpu N] [--receiver-cpu N]\n"
-               "  [--sender-wait spin|sleep] [--recv-mode poll|spin]\n");
+               "  [--sender-wait spin|sleep] [--recv-mode poll|spin]\n"
+               "  pairs: [--pairs-per-delta 200] [--deltas 20] [--delta-lo-us 1] [--delta-hi-us 4000]\n"
+               "         [--pair-gap-us 5000] [--warmup-pairs 50]\n");
   std::exit(2);
 }
 
@@ -102,11 +105,24 @@ Options parse(int argc, char** argv) {
     else if (a == "--receiver-cpu") o.receiver_cpu = static_cast<int>(num());
     else if (a == "--sender-wait") o.sender_wait = v;
     else if (a == "--recv-mode") o.recv_mode = v;
+    else if (a == "--pairs-per-delta") o.pairs.pairs_per_delta = static_cast<std::uint32_t>(num());
+    else if (a == "--deltas") o.pairs.deltas = static_cast<std::uint32_t>(num());
+    else if (a == "--delta-lo-us") o.pairs.delta_lo_us = std::strtod(v, nullptr);
+    else if (a == "--delta-hi-us") o.pairs.delta_hi_us = std::strtod(v, nullptr);
+    else if (a == "--pair-gap-us") o.pairs.pair_gap_us = std::strtod(v, nullptr);
+    else if (a == "--warmup-pairs") o.pairs.warmup_pairs = static_cast<std::uint32_t>(num());
     else usage(("unknown option " + a).c_str());
   }
-  if (o.experiment != "baseline") usage("only --experiment baseline exists so far (E0)");
+  if (o.experiment != "baseline" && o.experiment != "pairs") usage("--experiment must be baseline or pairs");
   if (!o.order_port || !o.md_port || o.out.empty()) usage("--order-port, --md-port and --out are required");
   if (const std::string e = validate(o.e0); !e.empty()) usage(e.c_str());
+  o.pairs.seed = o.e0.seed;
+  o.pairs.sessions = o.e0.sessions;
+  o.pairs.cancel_offset_us = o.e0.cancel_offset_us;
+  o.pairs.price_lo = o.e0.price_lo;
+  o.pairs.price_hi = o.e0.price_hi;
+  if (o.experiment == "pairs")
+    if (const std::string e = validate(o.pairs); !e.empty()) usage(e.c_str());
   if (o.sender_wait != "spin" && o.sender_wait != "sleep") usage("--sender-wait must be spin or sleep");
   if (o.recv_mode != "spin" && o.recv_mode != "poll") usage("--recv-mode must be spin or poll");
   if (o.run_id.empty()) o.run_id = std::filesystem::path(o.out).filename().string();
@@ -193,7 +209,7 @@ class Probe {
  public:
   explicit Probe(const Options& o)
       : opt_(o),
-        schedule_(make_e0_schedule(o.e0)),
+        schedule_(o.experiment == "pairs" ? make_pairs_schedule(o.pairs) : make_e0_schedule(o.e0)),
         sends_(schedule_.size() + 4 * o.e0.sessions + 16),
         recvs_(4 * schedule_.size() + 4 * o.e0.sessions + 1024),
         md_(4 * schedule_.size() + 1024),
@@ -494,17 +510,29 @@ bool Probe::write_outputs(const std::string& status) {
 
   if (std::FILE* f = std::fopen((dir / "probe_meta.json").c_str(), "w")) {
     const E0Params& p = opt_.e0;
+    const bool pairs = opt_.experiment == "pairs";
+    const PairsParams& q = opt_.pairs;
+    // trials = orders in the schedule (for pairs: two per pair); E0-only fields are null for pairs.
+    const unsigned trials = pairs ? static_cast<unsigned>(schedule_.size() / 2) : p.trials;
+    const unsigned warmup = pairs ? 2 * q.warmup_pairs : p.warmup;
+    char e0_gap[32], pairs_json[320];
+    std::snprintf(e0_gap, sizeof(e0_gap), pairs ? "null" : "%.3f", p.mean_gap_us);
+    std::snprintf(pairs_json, sizeof(pairs_json),
+                  pairs ? "{\"pairs_per_delta\": %u, \"deltas\": %u, \"delta_lo_us\": %.3f, \"delta_hi_us\": %.3f, "
+                          "\"pair_gap_us\": %.3f, \"warmup_pairs\": %u}"
+                        : "null",
+                  q.pairs_per_delta, q.deltas, q.delta_lo_us, q.delta_hi_us, q.pair_gap_us, q.warmup_pairs);
     std::string sids;
     for (std::size_t i = 0; i < info_.session_ids.size(); ++i)
       sids += (i ? "," : "") + std::to_string(info_.session_ids[i]);
     std::fprintf(f,
                  "{\n  \"run_id\": \"%s\",\n  \"experiment\": \"%s\",\n  \"seed\": %" PRIu64
-                 ",\n  \"trials\": %u,\n  \"mean_gap_us\": %.3f,\n  \"cancel_offset_us\": %.3f,\n"
+                 ",\n  \"trials\": %u,\n  \"mean_gap_us\": %s,\n  \"cancel_offset_us\": %.3f,\n"
                  "  \"sessions\": %u,\n  \"session_ids\": [%s],\n  \"warmup\": %u,\n  \"price_lo\": %" PRId64
-                 ",\n  \"price_hi\": %" PRId64 ",\n  \"t0_steady_ns\": %" PRId64 ",\n  \"sender_wait\": \"%s\",\n  \"recv_mode\": \"%s\",\n  \"status\": \"%s\"\n}\n",
-                 info_.run_id.c_str(), info_.experiment.c_str(), p.seed, p.trials, p.mean_gap_us,
-                 p.cancel_offset_us, p.sessions, sids.c_str(), p.warmup, p.price_lo, p.price_hi, info_.t0,
-                 opt_.sender_wait.c_str(), opt_.recv_mode.c_str(), status.c_str());
+                 ",\n  \"price_hi\": %" PRId64 ",\n  \"t0_steady_ns\": %" PRId64 ",\n  \"sender_wait\": \"%s\",\n  \"recv_mode\": \"%s\",\n  \"pairs\": %s,\n  \"status\": \"%s\"\n}\n",
+                 info_.run_id.c_str(), info_.experiment.c_str(), p.seed, trials, e0_gap,
+                 p.cancel_offset_us, p.sessions, sids.c_str(), warmup, p.price_lo, p.price_hi, info_.t0,
+                 opt_.sender_wait.c_str(), opt_.recv_mode.c_str(), pairs_json, status.c_str());
     std::fclose(f);
   } else {
     ok = false;

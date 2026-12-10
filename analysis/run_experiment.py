@@ -37,6 +37,7 @@ REPO = Path(__file__).resolve().parent.parent
 EXPERIMENTS = {
     # experiment -> (exchange config, probe --experiment name)
     "baseline": ("configs/baseline.conf", "baseline"),
+    "pairs": ("configs/baseline.conf", "pairs"),
 }
 
 
@@ -131,6 +132,8 @@ def stop_exchange(proc) -> int:
 
 def run_one(args, set_dir: Path, seed: int) -> bool:
     config_rel, probe_exp = EXPERIMENTS[args.exp]
+    if args.config:
+        config_rel = rel(args.config)
     config = REPO / config_rel
     run_id = f"{args.exp}_s{seed}" + (f"_{args.label}" if args.label else "")
     run_dir = set_dir / run_id
@@ -197,6 +200,7 @@ def main() -> int:
     ap.add_argument("--exchange", default="bin/obexchange")
     ap.add_argument("--probe", default="bin/obprobe")
     ap.add_argument("--out", default="runs")
+    ap.add_argument("--config", default="", help="exchange config, overriding the experiment's default")
     ap.add_argument("--exchange-args", default="", help="extra obexchange flags, e.g. '--io-mode spin'")
     ap.add_argument("--label", default="", help="variant label, appended to run ids and kept in meta.json")
     ap.add_argument("--pause-s", type=float, default=2.0, help="idle time between runs")
@@ -211,7 +215,7 @@ def main() -> int:
 
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out = (REPO / args.out) if not os.path.isabs(args.out) else Path(args.out)
-    set_dir = out / f"{stamp}_{args.exp}"
+    set_dir = out / f"{stamp}_{args.exp}" if not getattr(args, "set_dir", None) else Path(args.set_dir)
     set_dir.mkdir(parents=True)
     all_ok = True
     for i, seed in enumerate(seeds):

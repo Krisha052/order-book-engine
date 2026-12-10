@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "exchange/batcher.hpp"
 #include "exchange/config.hpp"
 #include "exchange/core.hpp"
 #include "exchange/flat_map.hpp"
@@ -702,7 +703,7 @@ TEST(config_defaults_and_full_key_set) {
   CHECK(r.cfg.batch_enabled && r.cfg.batch_interval_us == 250);
   CHECK(r.cfg.delay_slope_ns == 2000 && r.cfg.throttle_mode == "delay" && r.cfg.throttle_limit == 30);
   CHECK(r.cfg.tiebreak_rule == "session_desc" && r.cfg.tiebreak_seed == 3);
-  CHECK_EQ(unimplemented_features(r.cfg).size(), 4u);
+  CHECK_EQ(unimplemented_features(r.cfg).size(), 3u);  // batching is implemented (milestone 4)
   CHECK(parse_config("").ok());
   CHECK(unimplemented_features(parse_config("").cfg).empty());
 }
@@ -716,6 +717,88 @@ TEST(config_errors) {
   CHECK(!parse_config("publish.gateway_ts = true\n").ok());  // reserved
   CHECK(!parse_config("batch.enabled = true\nbatch.enabled = false\n").ok());  // duplicate
   CHECK(!parse_config("just a line\n").ok());
+}
+
+// ---- micro-batching (behavior (a)), driven with a fake clock
+
+TEST(batcher_windows_and_boundaries) {
+  Batcher<int> b(1000, 100);  // windows [1000 + 100k, 1000 + 100(k+1))
+  CHECK_EQ(b.window_of(1000), 0);
+  CHECK_EQ(b.window_of(1099), 0);
+  CHECK_EQ(b.window_of(1100), 1);
+  CHECK_EQ(b.window_of(999), -1);  // floor division before the origin
+  CHECK_EQ(b.window_of(900), -1);
+  CHECK_EQ(b.window_of(899), -2);
+  CHECK_EQ(b.window_end(0), 1100);
+  CHECK(b.empty() && !b.due(1'000'000));  // nothing pending: never due
+}
+
+TEST(batcher_membership_by_dequeue_time) {
+  Batcher<int> b(0, 100);
+  CHECK(b.add(1, 10));
+  CHECK(b.add(2, 99));        // same window
+  CHECK_EQ(b.boundary(), 100);
+  CHECK(!b.due(99));
+  CHECK(b.due(100));          // due exactly at the boundary
+  CHECK(!b.add(3, 100));      // dequeued at the boundary: refused until the batch is taken
+  CHECK_EQ(b.size(), 2u);
+  auto& w = b.take();
+  CHECK_EQ(w.size(), 2u);
+  CHECK(w[0].msg == 1 && w[0].t_dequeue == 10 && w[1].msg == 2);  // dequeue order kept
+  CHECK(b.empty());
+  CHECK(b.add(3, 100));       // now it opens window 1
+  CHECK_EQ(b.window(), 1);
+  CHECK_EQ(b.boundary(), 200);
+}
+
+TEST(batcher_idle_windows_and_late_processing) {
+  // A message dequeued long after the last batch opens its own window; empty
+  // windows in between produce no batch.
+  Batcher<int> b(0, 100);
+  CHECK(b.add(1, 50));
+  CHECK_EQ(b.take().size(), 1u);
+  CHECK(b.add(2, 1234));
+  CHECK_EQ(b.window(), 12);
+  CHECK_EQ(b.boundary(), 1300);
+  // Overrun case: the caller only looks again at 1450, past the next boundary.
+  // The batch is due once; messages dequeued afterwards go to the window that
+  // contains their own dequeue time.
+  CHECK(b.due(1450));
+  CHECK_EQ(b.take().size(), 1u);
+  CHECK(b.add(3, 1451));
+  CHECK_EQ(b.boundary(), 1500);
+}
+
+TEST(batcher_engine_loop_pattern_matches_window_rule) {
+  // Simulate the engine loop's pattern (process a due batch before adding)
+  // on random dequeue times and check every batch against the rule.
+  std::mt19937_64 rng(7);
+  Batcher<int> b(37, 250);
+  std::int64_t t = 0;
+  std::vector<std::pair<std::int64_t, std::vector<std::int64_t>>> batches;  // boundary, dequeue times
+  auto flush = [&] {
+    const std::int64_t boundary = b.boundary();
+    std::vector<std::int64_t> ts;
+    for (const auto& it : b.take()) ts.push_back(it.t_dequeue);
+    batches.push_back({boundary, ts});
+  };
+  for (int i = 0; i < 5000; ++i) {
+    t += static_cast<std::int64_t>(rng() % 400);
+    if (b.due(t)) flush();
+    CHECK(b.add(i, t));
+  }
+  if (!b.empty()) flush();
+  std::size_t total = 0;
+  std::int64_t prev_boundary = -1;
+  for (const auto& [boundary, ts] : batches) {
+    CHECK(!ts.empty());
+    CHECK(boundary > prev_boundary);
+    prev_boundary = boundary;
+    for (std::int64_t d : ts) CHECK(d < boundary && d >= boundary - 250);  // all from the one window
+    CHECK(std::is_sorted(ts.begin(), ts.end()));
+    total += ts.size();
+  }
+  CHECK_EQ(total, 5000u);
 }
 
 int main(int argc, char** argv) { return harness::run_tests(argc, argv); }
