@@ -114,7 +114,7 @@ baseline-runs: bin/obexchange bin/obprobe
 
 # Uses the newest run set of $(EXP) unless RUNSET=runs/<set> is given.
 report: pyenv
-	$(VPY) -m analysis.report_$(EXP) $(or $(RUNSET),$$(cat runs/latest_$(EXP)))
+	$(VPY) -m analysis.report_$(EXP) $(or $(RUNSET),$$(cat runs/latest_$(EXP))) $(if $(INVSET),--investigation $(INVSET))
 
 bench: bin/obbench
 	./bin/obbench --events 5000000 --runs 5

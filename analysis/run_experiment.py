@@ -154,7 +154,8 @@ def run_one(args, set_dir: Path, seed: int) -> bool:
         "seed": seed,
         "label": args.label,
         "started_utc": t_start.isoformat(timespec="seconds"),
-        "command": " ".join(shlex.quote(a) for a in ["python3", "-m", "analysis.run_experiment"] + sys.argv[1:]),
+        "command": getattr(args, "command", None)
+        or " ".join(shlex.quote(a) for a in ["python3", "-m", "analysis.run_experiment"] + sys.argv[1:]),
         "exchange_cmd": " ".join(shlex.quote(a) for a in ex_cmd),
         "probe_cmd": " ".join(shlex.quote(a) for a in probe_cmd),
         "exchange_config": config_rel,

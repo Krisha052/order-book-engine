@@ -65,6 +65,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("set_dir")
     ap.add_argument("--out", default=str(REPO / "reports"))
+    ap.add_argument("--investigation", help="gateway-latency investigation set (adds section 7)")
     args = ap.parse_args()
     set_dir = Path(args.set_dir).resolve()
     out_dir = Path(args.out)
@@ -321,6 +322,11 @@ def main() -> int:
               "(least-squares slope). That is consistent with the OS slewing UTC (for example NTP), but the cause is not measured here. Over a 2,000 µs period that is "
               f"{worst * 2000 / 1e6 * 1000:.0f} ns, below the 1 µs `exchange_ts` resolution, so it can't fake or "
               "hide a batch period. Differences of `exchange_ts` over seconds carry this error, though.\n")
+
+    # ---------------------------------------------------------------- 7. investigation
+    if args.investigation:
+        from analysis import investigation
+        md.extend(investigation.section(Path(args.investigation).resolve(), img_dir, style, SERIES, INK2))
 
     # ---------------------------------------------------------------- notes
     md.append("## Notes and limits\n")

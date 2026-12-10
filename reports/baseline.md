@@ -139,6 +139,57 @@ The probe samples (steady, UTC, steady) every 100 ms. Offset = UTC − steady mi
 
 UTC (`exchange_ts`) runs at a rate that differs from the steady clock by up to 15.1 ppm (least-squares slope). That is consistent with the OS slewing UTC (for example NTP), but the cause is not measured here. Over a 2,000 µs period that is 30 ns, below the 1 µs `exchange_ts` resolution, so it can't fake or hide a batch period. Differences of `exchange_ts` over seconds carry this error, though.
 
+## 7. Investigation: why does the message take ~33 µs to reach the gateway?
+
+The baseline's largest single stage is probe `send()` → exchange read (median 32.62 µs in §4), far more than a loopback copy should take. This was a time-boxed investigation: four hypotheses, each tested by changing **one thing** from the default setup. The default setup was not changed.
+
+**Design.** Conditions control, H1, H2 and H3 were run in 5 rounds; within a round all four use the same seed (the same schedule) and their order rotates each round. Each run is 5,000 trials (first 250 excluded) against a fresh exchange, on AC power. H4 needs Low Power Mode switched by hand, so it ran afterwards as its own block of 5 runs with the same seeds; it is compared with the control runs, but time-of-run is confounded with the setting.
+
+- Command: `python3 -m analysis.investigate_gateway --block main` (then `--block lpm-on --set …` for H4)
+- Code: branch `investigate/gateway-latency`, commit a264744 (dirty). The variant flags exist only on that branch. "dirty" means two Python files were uncommitted when the runs were made (the investigation driver, and the `command` field in `run_experiment.py`); the C++ binaries were built from the commit's sources.
+- All 25 runs reconciled against the truth log: yes. Low Power Mode recorded as: control = off, lpm-on = on, poll-cached = off, sender-sleep = off, spin-recv = off
+
+**Decision rule** (fixed when this section was written, after a first look at the medians): a change *reduces* a metric if it is lower than the control in all 5 paired rounds. Under no effect that has probability 1/32 ≈ 0.03 (one-sided sign test).
+
+| Hypothesis | What changed |
+|---|---|
+| H1: rebuilding the poll list every loop costs time | exchange `--io-mode poll-cached`: the `pollfd` list is kept and rebuilt only when a connection opens, closes or changes state |
+| H2: the `poll()` call itself is the cost | exchange `--io-mode spin`: no `poll()`; the loop calls `recv(MSG_DONTWAIT)` on each open connection (new connections and subscriptions are checked every 1,024 passes) |
+| H3: four spinning threads on four performance cores compete | probe `--sender-wait sleep`: the sender sleeps until 300 µs before each send, so three threads spin instead of four most of the time |
+| H4: macOS Low Power Mode slows everything | control configuration with Low Power Mode switched **on** (a separate block, not interleaved) |
+
+Median across runs (min–max across runs). µs. The stage columns use the truth log, so the same caveat as §4 applies.
+
+| Condition | Runs | I/O loop pass (mean) | send → gateway read p50 | engine → gateway write p50 | gateway write → probe read p50 | Ack RTT p50 | Ack RTT p99 | Sender lateness p99 |
+|---|---|---|---|---|---|---|---|---|
+| control | 5 | 15.71 (13.15–19.02) | 33.62 (29.67–40.17) | 15.50 (15.50–17.67) | 37.42 (32.67–43.67) | 97.96 (87.21–112.25) | 5476 (212–125079) | 528 (1–20940) |
+| poll-cached | 5 | 15.71 (13.13–22.11) | 34.04 (29.58–48.00) | 15.79 (15.38–19.67) | 36.71 (32.62–53.46) | 97.25 (86.38–134.25) | 1975 (178–115668) | 145 (0–35440) |
+| spin-recv | 5 | 1.33 (1.32–1.67) | 19.04 (17.33–23.33) | 1.04 (0.88–1.29) | 32.08 (26.71–41.71) | 54.08 (45.75–73.21) | 11834 (684–31791) | 3458 (3–11530) |
+| sender-sleep | 5 | 12.12 (11.53–19.50) | 34.08 (31.42–49.62) | 15.00 (14.67–18.62) | 38.25 (34.46–53.38) | 99.67 (91.58–137.17) | 590 (214–72099) | 1407 (1259–23905) |
+| lpm-on | 5 | 26.45 (21.56–33.09) | 45.96 (41.92–61.38) | 19.12 (18.42–21.92) | 51.96 (46.75–70.25) | 130.62 (118.25–169.38) | 55741 (1725–540595) | 30486 (35–244482) |
+
+Paired comparison with the control (same seed): in how many of the rounds the condition was lower, and the median of the paired differences (condition − control, µs).
+
+| Condition | send → gateway read p50 | Ack RTT p50 | Ack RTT p99 |
+|---|---|---|---|
+| poll-cached | 2/5 lower, median +0.17 | 3/5 lower, median -1.46 | 3/5 lower, median -933.25 |
+| spin-recv | 5/5 lower, median -15.79 | 5/5 lower, median -39.04 | 3/5 lower, median -426.38 |
+| sender-sleep | 0/5 lower, median +1.08 | 0/5 lower, median +3.12 | 3/5 lower, median -896.79 |
+| lpm-on | 0/5 lower, median +15.63 | 0/5 lower, median +39.62 | 2/5 lower, median +54629.92 |
+
+**Findings.**
+
+- **H1** (poll-cached): not supported: lower in only 2 of 5 rounds (median paired change +0.17 µs). Mean I/O loop pass 15.71 µs vs 15.71 µs in the control.
+- **H2** (spin-recv): supported: send → gateway read is lower in every round (median paired change -15.79 µs). Mean I/O loop pass 1.33 µs vs 15.71 µs in the control.
+- **H3** (sender-sleep): not supported: send → gateway read is higher in every round (median paired change +1.08 µs). Mean I/O loop pass 12.12 µs vs 15.71 µs in the control.
+- **H4** (lpm-on): supported: with Low Power Mode on, send → gateway read is higher in 5 of 5 rounds (median paired change +15.63 µs) (block design, so time of run is confounded with the setting). Mean I/O loop pass 26.45 µs vs 15.71 µs in the control.
+- **Tail:** no change reduces Ack RTT p99 by the rule above (H2: lower in 3 of 5 rounds). Within one condition, p99 still ranges over two orders of magnitude between runs; the tail is set by something none of these changes touch, plausibly preemption of the spinning threads (the sender-lateness tails are of the same size), but that was not tested.
+- **Interpretation of H2.** Removing `poll()` cuts the mean I/O loop pass from 15.71 to 1.33 µs, so the `poll()` call is most of a pass (inferred from the difference between the two modes; a single `poll()` call was not timed). Send → gateway read fell by 15.79 µs, about one whole control pass rather than half of one. That is consistent with a message that arrives during a `poll()` call not being reported until the next call, but this was not tested directly. The engine → gateway write stage shrinks too, because a reply waits for the I/O thread to come round to drain and flush it. The probe's receiver uses the same `poll(0)` loop, which may explain much of the gateway write → probe read stage; that was not tested.
+
+![Investigation results](img/baseline_investigation.png)
+
+*One dot per run; the bar is the median across runs. The left panel shows the stage the hypotheses target, the right panel the tail. The tables above have the values.*
+
 ## Notes and limits
 
 - Loopback on one machine: the probe and the exchange share 4 performance cores with 4 spinning threads, and macOS can't pin threads. The tails above include that scheduling noise.
