@@ -125,7 +125,7 @@ batching-sweep: bin/obexchange bin/obprobe
 
 # Uses the newest run set of $(EXP) unless RUNSET=runs/<set> is given.
 report: pyenv
-	$(VPY) -m analysis.report_$(EXP) $(or $(RUNSET),$$(cat runs/latest_$(EXP))) $(if $(INVSET),--investigation $(INVSET))
+	$(VPY) -m analysis.report_$(EXP) $(or $(RUNSET),$$(cat runs/latest_$(EXP))) $(if $(INVSET),--investigation $(INVSET)) $(if $(CTRLSET),--extra-controls $(CTRLSET))
 
 bench: bin/obbench
 	./bin/obbench --events 5000000 --runs 5
