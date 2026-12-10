@@ -27,12 +27,13 @@ struct RuntimeConfig {
   std::size_t write_buffer_limit = 4u << 20;  // per connection; exceeded = disconnect
   int io_cpu = -1;      // Linux only: pin the I/O thread to this CPU
   int engine_cpu = -1;  // Linux only: pin the engine thread to this CPU
-  // I/O loop variant (investigation of gateway read latency):
-  //   "poll"        rebuild the pollfd list and poll(0) every iteration (default)
-  //   "poll-cached" keep the pollfd list, rebuild only when connections change
+  // I/O loop (see reports/baseline.md section 7):
   //   "spin"        no poll(): recv(MSG_DONTWAIT) on every open connection;
-  //                 accept and subscriptions checked every 1024 iterations
-  std::string io_mode = "poll";
+  //                 accept and subscriptions checked every 1024 iterations (default:
+  //                 cut the mean loop pass from ~16 us to ~1.3 us on macOS)
+  //   "poll"        rebuild the pollfd list and poll(0) every iteration (the original loop)
+  //   "poll-cached" keep the pollfd list, rebuild only when connections change
+  std::string io_mode = "spin";
 };
 
 class Exchange {

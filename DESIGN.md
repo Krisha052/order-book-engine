@@ -24,7 +24,7 @@ The ground-truth log exists only to **score** the analysis afterwards. The analy
                       ┌──────────────────────────── obexchange (one process) ────────────────────────────┐
                       │                                                                                   │
  probe session A ─TCP─┤  ┌────────────── I/O thread ──────────────┐        ┌────────── engine thread ─────────┐ │
- probe session B ─TCP─┤  │ poll(0) loop over sockets               │        │ drain inbound ring → pending      │ │
+ probe session B ─TCP─┤  │ recv() spin loop over sockets           │        │ drain inbound ring → pending      │ │
  probe session C ─TCP─┤  │ frame + decode + validate session/seq   │ inbound│ [a] batch collector (window N µs)  │ │
                       │  │ stamp t_gw_in                           │  SPSC  │ [d] order batch by tie-break rule  │ │
                       │  │ [c] per-session rate throttle           ├───────►│ [b] spin delay(queue depth)        │ │
@@ -75,7 +75,7 @@ Keeping `ExchangeCore` free of sockets and real time matters for testing: every 
 
 **Exchange: two threads, both spinning.**
 
-1. **I/O thread.** Busy loop: `poll()` with a zero timeout over the listening socket, all session sockets and the UDP socket, then read, frame, decode, apply the throttle, and push to the inbound ring. Then drain the outbound ring and write. It also releases throttle-delayed messages when their time comes.
+1. **I/O thread.** Busy loop: a non-blocking `recv()` on every open session socket (new connections and market data subscriptions are checked every 1,024 passes), then read, frame, decode, apply the throttle, and push to the inbound ring. Then drain the outbound ring and write. It also releases throttle-delayed messages when their time comes.
 2. **Engine thread.** Busy loop: drain the inbound ring into a local pending queue, decide what to process now (batching), apply the delay, call `ExchangeCore`, push the outbound messages.
 
 The two are connected by two lock-free single-producer single-consumer rings (fixed capacity, power of two, acquire/release atomics on head and tail).
@@ -98,7 +98,7 @@ Why this shape:
 
 **What the threads do in practice (milestone 2).**
 
-- **I/O loop cost.** Each iteration rebuilds the `pollfd` array and calls `poll()` with a zero timeout, which is about one system call per loop even when idle. Socket reads use 64 KB chunks and only happen when the inbound ring has room for a whole chunk's worth of messages, so a slow engine pushes back into the kernel socket buffer (and then onto the client's TCP window) instead of dropping anything.
+- **I/O loop cost.** The original loop rebuilt the `pollfd` array and called `poll()` with a zero timeout on every pass. On macOS that pass took about 16 µs on average, and the investigation in `reports/baseline.md` §7 traced most of the ~33 µs median from probe `send()` to gateway read to it: removing `poll()` (`--io-mode spin`) cut the pass to about 1.3 µs and that stage by about 16 µs in every paired round, while keeping the `pollfd` list (`--io-mode poll-cached`) changed nothing. `spin` is now the default; `poll` and `poll-cached` remain as options. The cost of `spin` is one `recv()` system call per open connection per pass, which is fine for the few sessions used here but would not scale to hundreds (that is where `epoll`/`kqueue` would come in). Socket reads use 64 KB chunks and only happen when the inbound ring has room for a whole chunk's worth of messages, so a slow engine pushes back into the kernel socket buffer (and then onto the client's TCP window) instead of dropping anything.
 - **Order tables reserved at startup.** The core's order pool, its two hash tables (exchange order ID → order, and (connection, client order ID) → exchange order ID) and the engine's own `OrderBookConfig::expected_orders` are all sized from `--max-orders` (default 1,000,000) before the engine thread starts. The tables use open addressing with a capacity fixed at construction, so a run that stays within the reservation never rehashes on the engine thread. The client order ID table keeps every accepted ID for the whole session, so the reservation counts orders *accepted over the run*, not only those live at once. Exceeding it still works, but the table doubles on the engine thread. That growth is counted and written to `events.csv` as a `G` event with the time, so an analysis can see it and rule it out (or in) as a source of a latency spike.
 - **Outbound back-pressure is logged.** If the engine finds the outbound ring full it spins until there is room. Every such wait is written to `outbound_stalls.csv` (the message being processed, start and end time, duration), so milestone 5 can show from the truth log that observed delay did not come from the engine waiting on the I/O thread. In every milestone 2 run so far the count was 0.
 - **Market data is part of milestone 2.** The UDP feed (book updates and trades, one packet per engine event, split at 1,400 bytes, heartbeat every second when idle) is built and tested here, because the integration test needs it to check that the published book matches the matching engine.
@@ -110,7 +110,7 @@ Why this shape:
 | Option | Why not |
 |---|---|
 | Single-threaded exchange (one event loop doing I/O and matching) | Simpler and deterministic, but the only queue is the kernel socket buffer, which the exchange can't see. Behavior (b) would have to be faked. Also less like a real gateway/matcher split |
-| `epoll` / `kqueue` | Better at hundreds of connections. With fewer than 20 sockets, `poll(0)` in a spin loop is fast enough and works the same on macOS and Linux |
+| `epoll` / `kqueue` | Better at hundreds of connections. With fewer than 20 sockets, a `recv()` spin loop is faster still and works the same on macOS and Linux. (The first version used `poll(0)`; it was measured to cost ~16 µs per pass on macOS and replaced, see §7 of the baseline report) |
 | Mutex-protected queues | Lock handoff between threads adds microseconds of jitter. A two-index SPSC ring is about 50 lines and easy to test |
 | Thread per session | More threads than cores, so scheduler noise dominates |
 
@@ -146,7 +146,8 @@ socket → [c] throttle (I/O thread) → inbound ring → [a] batch collector �
 
 ### (a) Micro-batching
 
-- **Rule.** Time is cut into windows `[φ + kN, φ + (k+1)N)` on the exchange's internal clock, where `N` is `batch.interval_us` and the phase `φ` is fixed when the exchange starts. A message belongs to the window that contains its `t_gw_in`. At the window's end boundary, the engine thread takes every pending message from that window and processes them one after another. Messages that arrive while a batch is being processed belong to the window that is open at that moment.
+- **Rule.** Time is cut into windows `[φ + kN, φ + (k+1)N)` on the exchange's internal clock, where `N` is `batch.interval_us` and the phase `φ` is fixed when the exchange starts. A message belongs to the window that contains the time **the engine thread took it off the inbound ring** (its dequeue time, logged as `t_dequeue`). At the window's end boundary, the engine thread processes every message it dequeued before the boundary, one after another, in dequeue order. Messages dequeued while a batch is being processed belong to the window open at that moment.
+- **Why dequeue time and not `t_gw_in`** (changed in milestone 4). Using the gateway read time would need the engine to know that no message read before the boundary is still in the ring, which takes a watermark published by the I/O thread and would delay each batch by up to one I/O loop pass. Dequeue time is exact, logged, and close to `t_gw_in` (the inbound ring stage has a median below 1 µs in the baseline). The price: a message delayed in the gateway can slip into the next batch. That is arguably what a real matcher does too, and the truth log records each message's batch, so scoring is exact.
 - **Overrun.** If processing one batch takes longer than `N`, the next batch starts as soon as it finishes. The truth log records an overrun.
 - **What is not batched.** This is not a frequent batch auction. There is no single clearing price. Each message is applied to the continuous book in turn, but only at boundaries. The interesting consequence is the change in time priority within a batch, which (d) then exploits.
 - **Footprint outside.**
@@ -231,7 +232,7 @@ C++ for the sending and receiving parts, Python for orchestration and analysis. 
 ### Structure (built in milestone 3)
 
 - `obprobe --experiment <name> --seed <s> [params] --out runs/<set>/<run_id>/`. Sessions log on with chosen `session_id`s (`--session-id-base`, default 101). Experiment (d) needs to control and swap the IDs.
-- **Two threads, each owning its own data.** The *sender* walks a schedule generated before the run, spinning until each planned time, then reads the clock, calls `send()` and reads it again. The *receiver* spins on `poll(0)` over every TCP socket and the market data socket and reads the clock right after each `recv()` returns. Each thread writes only its own pre-allocated record buffer; nothing is shared during measurement except two counters (responses received, sessions closed) that the sender reads to know when the run is complete.
+- **Two threads, each owning its own data.** The *sender* walks a schedule generated before the run, spinning until each planned time, then reads the clock, calls `send()` and reads it again. The *receiver* spins on `poll(0)` over every TCP socket and the market data socket and reads the clock right after each `recv()` returns. (`--recv-mode spin` calls `recv()` directly instead, like the exchange's I/O loop; it was tested and not adopted, because the evidence was mixed: baseline report §7, H5.) Each thread writes only its own pre-allocated record buffer; nothing is shared during measurement except two counters (responses received, sessions closed) that the sender reads to know when the run is complete.
 - **Schedules are generated from the seed before the run.** No random draws or decisions happen in the timing loop, and the same seed gives the same schedule on every platform: the draws use `mt19937_64` (fully specified by the C++ standard) with hand-written inverse-CDF and rejection sampling, because `std::exponential_distribution` and `std::uniform_int_distribution` are implementation-defined.
 - **Planned and actual send times are both logged**, so the sender's own lateness is measured, not assumed.
 - **Records are fixed-size structs** in buffers sized from the schedule before the run and written as CSV only after it. A full buffer marks the run failed; it never drops rows silently.
@@ -355,6 +356,8 @@ runs/, blind/                     run outputs (gitignored)
 | `make integration-probe` | Short E0 run (ASan exchange and probe) reconciled against the truth log |
 | `make pyenv` / `make pytest` | Create `.venv` from `analysis/requirements.txt` / run the analysis unit tests |
 | `make baseline-runs` | The five E0 runs (seeds 1–5) into `runs/<set>/` |
+| `python3 -m analysis.investigate_gateway --block main\|lpm-on\|probe-recv` | The gateway-latency investigation (baseline report §7) |
+| `make report EXP=baseline INVSET=runs/<set>` | Adds the investigation as §7 of the baseline report |
 | `make tsan` | Ring stress test and integration run under ThreadSanitizer |
 | `make experiment EXP=<name> SEED=<s>` | Starts the exchange, runs the experiment, writes `runs/<set>/<run_id>/` |
 | `make report EXP=baseline [RUNSET=runs/<set>]` | Generates `reports/baseline.md` from the newest set (or the one named) |

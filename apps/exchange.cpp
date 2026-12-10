@@ -3,6 +3,7 @@
 //   ./bin/obexchange [--order-port 9001] [--md-port 9002] [--config FILE]
 //                    [--truth-dir DIR] [--max-orders N] [--truth-capacity N]
 //                    [--io-cpu N --engine-cpu N]   (Linux only)
+//                    [--io-mode spin|poll|poll-cached]
 //
 // Prints one "OBX ready order_port=P md_port=Q" line once listening, runs
 // until SIGINT/SIGTERM, then writes the truth log (if --truth-dir) and a
@@ -29,7 +30,7 @@ void on_signal(int) { g_stop.store(true); }
   std::fprintf(stderr,
                "usage: obexchange [--order-port P] [--md-port P] [--bind ADDR] [--config FILE]\n"
                "                  [--truth-dir DIR] [--max-orders N] [--truth-capacity N]\n"
-               "                  [--io-cpu N] [--engine-cpu N]\n");
+               "                  [--io-cpu N] [--engine-cpu N] [--io-mode spin|poll|poll-cached]\n");
   std::exit(2);
 }
 

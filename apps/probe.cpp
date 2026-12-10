@@ -59,6 +59,9 @@ struct Options {
   // until 300 us before the target and spins only the last stretch, so the
   // sender is off-CPU most of the time.
   std::string sender_wait = "spin";
+  // How the receiver waits for data: "poll" calls poll(0) over all sockets each
+  // pass; "spin" calls recv(MSG_DONTWAIT) on each socket directly.
+  std::string recv_mode = "poll";
 };
 
 [[noreturn]] void usage(const char* msg) {
@@ -67,7 +70,8 @@ struct Options {
                "usage: obprobe --experiment baseline --order-port P --md-port Q --out DIR\n"
                "  [--run-id ID] [--host 127.0.0.1] [--seed 1] [--trials 20000] [--mean-gap-us 2000]\n"
                "  [--cancel-offset-us 200] [--sessions 4] [--warmup 500] [--price-lo 1000] [--price-hi 1999]\n"
-               "  [--session-id-base 101] [--drain-timeout-ms 3000] [--sender-cpu N] [--receiver-cpu N]\n");
+               "  [--session-id-base 101] [--drain-timeout-ms 3000] [--sender-cpu N] [--receiver-cpu N]\n"
+               "  [--sender-wait spin|sleep] [--recv-mode poll|spin]\n");
   std::exit(2);
 }
 
@@ -97,12 +101,14 @@ Options parse(int argc, char** argv) {
     else if (a == "--sender-cpu") o.sender_cpu = static_cast<int>(num());
     else if (a == "--receiver-cpu") o.receiver_cpu = static_cast<int>(num());
     else if (a == "--sender-wait") o.sender_wait = v;
+    else if (a == "--recv-mode") o.recv_mode = v;
     else usage(("unknown option " + a).c_str());
   }
   if (o.experiment != "baseline") usage("only --experiment baseline exists so far (E0)");
   if (!o.order_port || !o.md_port || o.out.empty()) usage("--order-port, --md-port and --out are required");
   if (const std::string e = validate(o.e0); !e.empty()) usage(e.c_str());
   if (o.sender_wait != "spin" && o.sender_wait != "sleep") usage("--sender-wait must be spin or sleep");
+  if (o.recv_mode != "spin" && o.recv_mode != "poll") usage("--recv-mode must be spin or poll");
   if (o.run_id.empty()) o.run_id = std::filesystem::path(o.out).filename().string();
   return o;
 }
@@ -296,8 +302,12 @@ void Probe::receiver_main() {
   pfds.push_back({md_fd_, POLLIN, 0});
   std::uint8_t dgram[2048];
   std::vector<MdMsg> mdmsgs;
+  const bool spin = opt_.recv_mode == "spin";
   while (!sh_.stop.load(std::memory_order_acquire)) {
-    if (::poll(pfds.data(), static_cast<nfds_t>(pfds.size()), 0) <= 0) {
+    if (spin) {
+      // No poll(): try every open socket; recv(MSG_DONTWAIT) returns EAGAIN when empty.
+      for (pollfd& p : pfds) p.revents = p.fd >= 0 ? POLLIN : 0;
+    } else if (::poll(pfds.data(), static_cast<nfds_t>(pfds.size()), 0) <= 0) {
       cpu_relax();
       continue;
     }
@@ -491,10 +501,10 @@ bool Probe::write_outputs(const std::string& status) {
                  "{\n  \"run_id\": \"%s\",\n  \"experiment\": \"%s\",\n  \"seed\": %" PRIu64
                  ",\n  \"trials\": %u,\n  \"mean_gap_us\": %.3f,\n  \"cancel_offset_us\": %.3f,\n"
                  "  \"sessions\": %u,\n  \"session_ids\": [%s],\n  \"warmup\": %u,\n  \"price_lo\": %" PRId64
-                 ",\n  \"price_hi\": %" PRId64 ",\n  \"t0_steady_ns\": %" PRId64 ",\n  \"sender_wait\": \"%s\",\n  \"status\": \"%s\"\n}\n",
+                 ",\n  \"price_hi\": %" PRId64 ",\n  \"t0_steady_ns\": %" PRId64 ",\n  \"sender_wait\": \"%s\",\n  \"recv_mode\": \"%s\",\n  \"status\": \"%s\"\n}\n",
                  info_.run_id.c_str(), info_.experiment.c_str(), p.seed, p.trials, p.mean_gap_us,
                  p.cancel_offset_us, p.sessions, sids.c_str(), p.warmup, p.price_lo, p.price_hi, info_.t0,
-                 opt_.sender_wait.c_str(), status.c_str());
+                 opt_.sender_wait.c_str(), opt_.recv_mode.c_str(), status.c_str());
     std::fclose(f);
   } else {
     ok = false;

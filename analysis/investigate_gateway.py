@@ -14,6 +14,9 @@ in --rounds rounds. Within a round every condition uses the same seed (the
 same schedule), and the order of conditions rotates from round to round so a
 slow drift in machine state can't favour one condition.
 
+Block "probe-recv" (H5, run later) keeps the exchange on its new default
+(--io-mode spin) and changes only the probe's receiver: poll(0) vs recv() spin.
+
 Block "lpm-on" (H4) adds control runs with macOS Low Power Mode switched on,
 to compare with the block-main control runs. It can't be interleaved, since
 the setting has to be changed by hand.
@@ -30,17 +33,25 @@ from pathlib import Path
 
 from analysis import run_experiment as rx
 
+# The exchange's default I/O mode became "spin" after this block was run, so
+# the original control names the old mode explicitly.
 CONDITIONS = {
-    "control": ([], []),
+    "control": (["--io-mode", "poll"], []),
     "poll-cached": (["--io-mode", "poll-cached"], []),
     "spin-recv": (["--io-mode", "spin"], []),
-    "sender-sleep": ([], ["--sender-wait", "sleep"]),
+    "sender-sleep": (["--io-mode", "poll"], ["--sender-wait", "sleep"]),
+}
+# Block "probe-recv" (H5): exchange on its new default (spin); only the probe's
+# receiver changes.
+PROBE_CONDITIONS = {
+    "recv-poll": (["--io-mode", "spin"], ["--recv-mode", "poll"]),
+    "recv-spin": (["--io-mode", "spin"], ["--recv-mode", "spin"]),
 }
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--block", choices=["main", "lpm-on"], required=True)
+    ap.add_argument("--block", choices=["main", "lpm-on", "probe-recv"], required=True)
     ap.add_argument("--set", help="existing investigation set (required for --block lpm-on)")
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--trials", type=int, default=5000)
@@ -50,7 +61,7 @@ def main() -> int:
     ap.add_argument("--probe", default="bin/obprobe")
     args = ap.parse_args()
 
-    want = "off" if args.block == "main" else "on"
+    want = "on" if args.block == "lpm-on" else "off"
     lpm = rx.low_power_mode()
     if sys.platform == "darwin" and lpm != want:
         print(f"Low Power Mode is {lpm}; block {args.block} needs it {want}.", file=sys.stderr)
@@ -65,11 +76,20 @@ def main() -> int:
         for r in range(args.rounds):
             k = r % len(names)
             plan += [(args.first_seed + r, c) for c in names[k:] + names[:k]]
-    else:
+    elif args.block == "lpm-on":
         if not args.set:
             ap.error("--block lpm-on needs --set")
         set_dir = Path(args.set).resolve()
         plan = [(args.first_seed + r, "lpm-on") for r in range(args.rounds)]
+    else:
+        if not args.set:
+            ap.error("--block probe-recv needs --set")
+        set_dir = Path(args.set).resolve()
+        names = list(PROBE_CONDITIONS)
+        plan = []
+        for r in range(args.rounds):
+            order = names if r % 2 == 0 else names[::-1]
+            plan += [(args.first_seed + r, c) for c in order]
 
     guard = rx.prevent_sleep()
     command = " ".join(shlex.quote(a) for a in ["python3", "-m", "analysis.investigate_gateway"] + sys.argv[1:])
@@ -77,7 +97,7 @@ def main() -> int:
     for i, (seed, cond) in enumerate(plan):
         if i:
             time.sleep(2.0)
-        ex_args, pr_args = CONDITIONS.get(cond, ([], []))
+        ex_args, pr_args = {**CONDITIONS, **PROBE_CONDITIONS}.get(cond, (["--io-mode", "poll"], []))
         ns = argparse.Namespace(
             exp="baseline", exchange=args.exchange, probe=args.probe, label=cond, command=command,
             exchange_args=" ".join(ex_args), sleep_guard=guard is not None,

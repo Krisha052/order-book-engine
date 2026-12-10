@@ -67,9 +67,13 @@ def section(set_dir: Path, img_dir: Path, style, series, ink2) -> list[str]:
     df = per_run(set_dir)
     ctrl = df[df["condition"] == "control"].set_index("seed")
     md = ["## 7. Investigation: why does the message take ~33 µs to reach the gateway?\n"]
-    md.append("The baseline's largest single stage is probe `send()` → exchange read (median 32.62 µs in §4), "
-              "far more than a loopback copy should take. This was a time-boxed investigation: four hypotheses, "
-              "each tested by changing **one thing** from the default setup. The default setup was not changed.\n")
+    md.append("In the original setup (exchange I/O loop on `poll()`), the largest single stage was probe `send()` → "
+              f"exchange read: median {ctrl['s1'].median():.2f} µs across this investigation's control runs, far "
+              "more than a loopback copy should take. This was a time-boxed investigation: four hypotheses, each "
+              "tested by changing **one thing** from that setup, then one follow-up (H5).\n")
+    md.append("**Outcome.** H2 was adopted: the exchange's default is now `--io-mode spin`, and `poll` and "
+              "`poll-cached` remain as options. H5 was not adopted (see below): the probe's receiver stays on "
+              "`poll`, with `--recv-mode spin` as an option. Sections 1–6 above were measured after this change.\n")
     md.append("**Design.** Conditions control, H1, H2 and H3 were run in 5 rounds; within a round all four use the "
               "same seed (the same schedule) and their order rotates each round. Each run is 5,000 trials (first "
               "250 excluded) against a fresh exchange, on AC power. H4 needs Low Power Mode switched by hand, so it "
@@ -77,9 +81,11 @@ def section(set_dir: Path, img_dir: Path, style, series, ink2) -> list[str]:
               "but time-of-run is confounded with the setting.\n")
     md.append(f"- Command: `{_cmd(set_dir)}` (then `--block lpm-on --set …` for H4)")
     md.append(f"- Code: branch `investigate/gateway-latency`, commit {', '.join(sorted(df['git'].unique()))}. "
-              "The variant flags exist only on that branch. \"dirty\" means two Python files were uncommitted "
+              "That branch is merged into `main`. \"dirty\" means two Python files were uncommitted "
               "when the runs were made (the investigation driver, and the `command` field in "
-              "`run_experiment.py`); the C++ binaries were built from the commit's sources.")
+              "`run_experiment.py`; for H5 also the new `--recv-mode` flag and spin default, built but not yet "
+              "committed). The binaries were built from those working-tree sources, which match what was later "
+              "committed.")
     md.append(f"- All {len(df)} runs reconciled against the truth log: "
               f"{'yes' if df['reconcile_ok'].all() else 'NO'}. Low Power Mode recorded as: "
               + ", ".join(f"{c} = {', '.join(sorted(g['low_power_mode'].astype(str).unique()))}"
@@ -150,6 +156,7 @@ def section(set_dir: Path, img_dir: Path, style, series, ink2) -> list[str]:
             extra = " (block design, so time of run is confounded with the setting)"
         md.append(f"- **{h.split(':')[0]}** ({key}): {word}{extra}. Mean I/O loop pass "
                   f"{g['loop_us'].median():.2f} µs vs {ctrl['loop_us'].median():.2f} µs in the control.")
+    md.extend(_h5(df))
     lo99, hi99, n99 = verdict[("spin-recv", "p99")]
     md.append(f"- **Tail:** no change reduces Ack RTT p99 by the rule above "
               + ("" if all(verdict[(k, "p99")][0] < verdict[(k, "p99")][2] for k, _, _ in HYPOTHESES)
@@ -191,6 +198,41 @@ def section(set_dir: Path, img_dir: Path, style, series, ink2) -> list[str]:
     md.append("![Investigation results](img/baseline_investigation.png)\n")
     md.append("*One dot per run; the bar is the median across runs. The left panel shows the stage the "
               "hypotheses target, the right panel the tail. The tables above have the values.*\n")
+    return md
+
+
+def _h5(df: pd.DataFrame) -> list[str]:
+    a = df[df["condition"] == "recv-poll"].set_index("seed")
+    b = df[df["condition"] == "recv-spin"].set_index("seed")
+    seeds = a.index.intersection(b.index)
+    if len(seeds) == 0:
+        return []
+    md = ["- **H5 (follow-up): the probe's receiver pays the same `poll()` cost.** Run after H2, as its own block "
+          "of 5 paired rounds (same seeds, order alternating), with the exchange on `--io-mode spin` in both "
+          "conditions; only the probe changed (`--recv-mode poll` vs `spin`). The target stage is gateway write → "
+          "probe read.\n"]
+    md.append("  | Seed | gateway write → probe read p50: poll / spin | send → gateway read p50: poll / spin | "
+              "Ack RTT p50: poll / spin | exchange I/O loop pass: poll / spin |")
+    md.append("  |---|---|---|---|---|")
+    for sd in seeds:
+        md.append(f"  | {sd} | {a.loc[sd, 's5']:.2f} / {b.loc[sd, 's5']:.2f} | {a.loc[sd, 's1']:.2f} / "
+                  f"{b.loc[sd, 's1']:.2f} | {a.loc[sd, 'p50']:.2f} / {b.loc[sd, 'p50']:.2f} | "
+                  f"{a.loc[sd, 'loop_us']:.2f} / {b.loc[sd, 'loop_us']:.2f} |")
+    md.append("")
+    d5 = b.loc[seeds, "s5"] - a.loc[seeds, "s5"]
+    d1 = b.loc[seeds, "s1"] - a.loc[seeds, "s1"]
+    dp = b.loc[seeds, "p99"] - a.loc[seeds, "p99"]
+    dl = b.loc[seeds, "loop_us"] - a.loc[seeds, "loop_us"]
+    worse = d5 > 0
+    n = len(seeds)
+    verdict = "supported" if (d5 < 0).all() else "not supported"
+    md.append(f"  Result: **{verdict}**. The target stage is lower in {int((d5 < 0).sum())} of {n} rounds (median "
+              f"paired change {d5.median():+.2f} µs), send → gateway read is higher in {int((d1 > 0).sum())} of "
+              f"{n} (median {d1.median():+.2f} µs), and Ack RTT p99 is lower in {int((dp < 0).sum())} of {n}. "
+              f"The exchange's own loop pass was slower with the spinning receiver in {int((dl > 0).sum())} of {n} "
+              f"rounds, including {int((dl[worse] > 0).sum())} of the {int(worse.sum())} where the target stage got "
+              "worse; competition for CPU from the receiver's extra `recv()` calls would fit that, but it was not "
+              "tested.\n")
     return md
 
 
