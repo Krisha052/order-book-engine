@@ -50,6 +50,12 @@ FUNDAMENTAL_FRACTION = 0.5  # largest significant period with at least this shar
 # fixed 10 us "same batch" threshold and a 20 us minimum gap failed there:
 SAME_BATCH_FRACTION = 0.5   # same batch: exchange_ts difference < this * measured send gap
 PAIR_MIN_GAP_US = 50.0      # below this the exchange often sees pairs compressed even without batching
+# Confirmatory rules (DESIGN.md section 9), fixed before the confirmatory sweep:
+LATE_US = 10.0              # an order sent more than this after its planned time is dropped
+MERGE_US = 5                # timestamps (or sends) within this of the previous kept one are merged
+DRIFT_BLOCK_US = 2_000_000  # drift is estimated per block of this length
+DRIFT_SEG_PERIODS = 200     # short segments for the drift: unambiguous up to 1 / (2 * 200) = 2500 ppm
+PAIR_MIN_GAP_SECONDARY_US = 200.0  # secondary pair analysis (chosen on exploratory data)
 N_GRID_E3 = np.exp(np.linspace(np.log(5.0), np.log(20000.0), 1500))
 P0_GRID = np.linspace(0.0, 0.3, 61)
 
@@ -112,20 +118,47 @@ def e1_scan(t_us, periods=PERIODS_US):
     return stat, pval, effect
 
 
-def e1_drift(t_us, n_us, n_boot=1000, seed=12345):
-    """Fractional period offset eps (true period = n_us * (1 + eps)) from the
-    phase advance between consecutive segments (weighted average of
-    C_s * conj(C_{s-1}), so no phase unwrapping is needed), with a bootstrap
-    interval over the segment pairs."""
-    c, _, idx, L = segment_sums(t_us, n_us)
-    adj = np.flatnonzero(np.diff(idx) == 1)
-    prod = c[adj + 1] * np.conj(c[adj])
+def merge_close(t, gap):
+    """Sorted t with every value within `gap` of the previous kept value dropped."""
+    t = np.sort(np.asarray(t, dtype=np.int64))
+    if t.size == 0:
+        return t
+    keep = [0]
+    for i in range(1, t.size):
+        if t[i] - t[keep[-1]] > gap:
+            keep.append(i)
+    return t[np.array(keep)]
+
+
+def e1_drift_blocks(t_us, n_us, n_boot=1000, seed=12345):
+    """Drift that may vary within the run. In each DRIFT_BLOCK_US block, the
+    phase advance between consecutive short segments (length
+    min(SEG_MAX_US, DRIFT_SEG_PERIODS * N)) gives that block's eps. The run's
+    eps is the time-weighted mean over blocks (= the average window length);
+    the interval is a bootstrap over blocks. Returns (eps, ci, per-block eps,
+    first block's eps)."""
+    t = np.asarray(t_us, dtype=np.int64)
+    t0 = int(t.min())
+    L = min(SEG_MAX_US, DRIFT_SEG_PERIODS * int(n_us))
+    seg = (t - t0) // L
+    ph = (t % n_us).astype(np.float64) * (2 * np.pi / n_us)
+    m = int(seg.max()) + 1
+    c = np.bincount(seg, np.cos(ph), m) + 1j * np.bincount(seg, np.sin(ph), m)
+    prod = c[1:] * np.conj(c[:-1])                      # advance from segment s-1 to s
+    blk = (np.arange(1, m) * L) // DRIFT_BLOCK_US
+    nb = int(blk.max()) + 1
+    sums = np.bincount(blk, prod.real, nb) + 1j * np.bincount(blk, prod.imag, nb)
+    ok = np.abs(sums) > 0
     to_eps = n_us / (2 * np.pi * L)
-    eps = float(np.angle(prod.sum()) * to_eps)
+    eps_b = np.angle(sums[ok]) * to_eps
+    w = np.bincount(blk, minlength=nb)[ok].astype(float)  # segment pairs per block ~ time covered
+    eps = float(np.average(eps_b, weights=w))
     rng = np.random.default_rng(seed)
-    boots = np.array([np.angle(prod[rng.integers(0, len(prod), len(prod))].sum()) * to_eps
-                      for _ in range(n_boot)])
-    return eps, (float(np.quantile(boots, 0.025)), float(np.quantile(boots, 0.975))), len(prod)
+    boots = []
+    for _ in range(n_boot):
+        i = rng.integers(0, len(eps_b), len(eps_b))
+        boots.append(np.average(eps_b[i], weights=w[i]))
+    return eps, (float(np.quantile(boots, 0.025)), float(np.quantile(boots, 0.975))), eps_b, float(eps_b[0])
 
 
 def e1_phase(t_us, period_us, t_ref_us):
@@ -147,14 +180,19 @@ def estimate_e1(t_us):
     out["detected"] = n_hat is not None
     if n_hat is None:
         return out
-    eps, (lo, hi), n_pairs = e1_drift(t_us, n_hat)
+    eps, (lo, hi), eps_b, eps_first = e1_drift_blocks(t_us, n_hat)
     period = n_hat * (1 + eps)
     t_ref = int(t_us.min())
+    first = t_us[t_us < t_ref + DRIFT_BLOCK_US]
     out.update({
         "n_hat_grid_us": n_hat,
-        "drift_ppm": eps * 1e6, "drift_ci_ppm": [lo * 1e6, hi * 1e6], "segment_pairs": n_pairs,
+        "drift_ppm": eps * 1e6, "drift_ci_ppm": [lo * 1e6, hi * 1e6],
+        "drift_block_ppm_range": [float(eps_b.min() * 1e6), float(eps_b.max() * 1e6)],
+        "drift_blocks": int(len(eps_b)),
         "n_hat_us": period, "n_ci_us": [n_hat * (1 + lo), n_hat * (1 + hi)],
-        "phase_ref_utc_us": t_ref, "phase_us": e1_phase(t_us, period, t_ref),
+        "t_span_utc_us": [t_ref, int(t_us.max())],
+        "phase_ref_utc_us": t_ref, "phase_block_us": DRIFT_BLOCK_US,
+        "phase_us": e1_phase(first, n_hat * (1 + eps_first), t_ref),
         "p_value": float(pval[PERIODS_US == n_hat][0]),
         "effect": float(effect[PERIODS_US == n_hat][0]),
     })
@@ -256,10 +294,11 @@ def e3_fit(same, bin_idx, d_bins):
     return float(N_GRID_E3[i]), float(P0_GRID[j]), max(0.0, 2 * (float(ll[i, j]) - ll0)), k, n
 
 
-def estimate_e3(delta_plan_ns, delta_meas_ns, dts_ns, n_perm=200, n_boot=300, seed=12345):
+def estimate_e3(delta_plan_ns, delta_meas_ns, dts_ns, n_perm=200, n_boot=300, seed=12345, min_gap_us=None):
+    min_gap = PAIR_MIN_GAP_US if min_gap_us is None else min_gap_us
     delta_meas_us = np.asarray(delta_meas_ns) / 1000.0
     dts_us = np.abs(np.asarray(dts_ns)) / 1000.0
-    keep = (delta_meas_us >= PAIR_MIN_GAP_US) & (np.asarray(delta_plan_ns) / 1000.0 >= PAIR_MIN_GAP_US)
+    keep = (delta_meas_us >= min_gap) & (np.asarray(delta_plan_ns) / 1000.0 >= min_gap)
     plan = np.asarray(delta_plan_ns)[keep]
     same = dts_us[keep] < SAME_BATCH_FRACTION * delta_meas_us[keep]
     levels, bin_idx = np.unique(plan, return_inverse=True)
@@ -269,7 +308,7 @@ def estimate_e3(delta_plan_ns, delta_meas_ns, dts_ns, n_perm=200, n_boot=300, se
     perm = np.array([e3_fit(rng.permutation(same), bin_idx, d_bins)[2] for _ in range(n_perm)])
     p_value = (1 + int((perm >= lr).sum())) / (1 + n_perm)
     out = {"n_pairs": int(keep.sum()), "n_pairs_excluded_close": int((~keep).sum()),
-           "same_batch_fraction": SAME_BATCH_FRACTION, "min_gap_us": PAIR_MIN_GAP_US,
+           "same_batch_fraction": SAME_BATCH_FRACTION, "min_gap_us": min_gap,
            "bins": [{"delta_us": float(d), "pairs": int(nn), "same": int(kk)} for d, nn, kk in zip(d_bins, n, k)],
            "lr_stat": lr, "p_value": p_value, "p_threshold": ALPHA, "detected": bool(p_value < ALPHA),
            "n_fit_us": n_hat, "p0": p0}
@@ -293,26 +332,44 @@ def _probe_frames(run_dir: Path):
     so = orders[(orders["dir"] == "send") & (orders["msg_type"] == "O")].set_index("trial")
     ack = orders[(orders["dir"] == "recv") & (orders["msg_type"] == "A")].set_index("trial")
     warm = sched[sched["action"] == "O"].set_index("trial")
-    return meta, so, ack, warm
+    # usable = sent (not skipped by the probe) and not late
+    late = (so["t_pre_ns"] - so["planned_ns"]) > LATE_US * 1000
+    usable = pd.Series(False, index=warm.index)
+    usable.loc[so.index[~late.to_numpy()]] = True
+    return meta, so, ack, warm, usable
 
 
 def from_e0_run(run_dir: Path) -> dict:
-    meta, so, ack, warm = _probe_frames(run_dir)
-    trials = warm.index[~warm["warmup"].astype(bool)]
+    meta, so, ack, warm, usable = _probe_frames(run_dir)
+    trials = warm.index[~warm["warmup"].astype(bool).to_numpy() & usable.to_numpy()]
     t_pre = so.loc[trials, "t_pre_ns"].to_numpy(np.int64)
     rtt = ack.loc[trials, "t_recv_ns"].to_numpy(np.int64) - t_pre
-    ts_us = ack.loc[trials, "exchange_ts_ns"].to_numpy(np.int64) // 1000
+    ts_us = merge_close(ack.loc[trials, "exchange_ts_ns"].to_numpy(np.int64) // 1000, MERGE_US)
+    order = np.argsort(t_pre, kind="stable")
+    kept = set(merge_close(t_pre, MERGE_US * 1000).tolist())
+    idx, seen = [], set()
+    for i in order:
+        if t_pre[i] in kept and t_pre[i] not in seen:
+            idx.append(i)
+            seen.add(t_pre[i])
+    idx = np.array(idx, dtype=np.int64)
+    n_measured = int((~warm["warmup"].astype(bool)).sum())
     return {"run": Path(run_dir).name, "experiment": meta["experiment"],
-            "phase": estimate_e1(ts_us), "sawtooth": estimate_e2(t_pre, rtt)}
+            "orders_measured": n_measured, "orders_dropped_skipped_or_late": n_measured - len(trials),
+            "acks_after_merge": int(len(ts_us)), "sends_after_merge": int(len(idx)),
+            "phase": estimate_e1(ts_us), "sawtooth": estimate_e2(t_pre[idx], rtt[idx])}
 
 
 def pair_table(run_dir: Path) -> pd.DataFrame:
-    meta, so, ack, warm = _probe_frames(run_dir)
+    meta, so, ack, warm, usable = _probe_frames(run_dir)
     k = np.arange(len(warm) // 2)
     a, b = 2 * k, 2 * k + 1
+    sent = np.isin(a, so.index) & np.isin(b, so.index)
+    k, a, b = k[sent], a[sent], b[sent]
     return pd.DataFrame({
         "pair": k,
         "warmup": warm.loc[a, "warmup"].astype(bool).to_numpy(),
+        "usable": usable.loc[a].to_numpy() & usable.loc[b].to_numpy(),
         "delta_plan_ns": warm.loc[b, "planned_ns"].to_numpy() - warm.loc[a, "planned_ns"].to_numpy(),
         "delta_meas_ns": so.loc[b, "t_pre_ns"].to_numpy() - so.loc[a, "t_pre_ns"].to_numpy(),
         "dts_ns": ack.loc[b, "exchange_ts_ns"].to_numpy() - ack.loc[a, "exchange_ts_ns"].to_numpy(),
@@ -320,9 +377,13 @@ def pair_table(run_dir: Path) -> pd.DataFrame:
 
 
 def from_pairs_run(run_dir: Path) -> dict:
+    _, _, _, warm, _ = _probe_frames(run_dir)
+    n_pairs = int((~warm["warmup"].astype(bool)).sum()) // 2
     p = pair_table(run_dir)
-    p = p[~p["warmup"]]
-    return {"run": Path(run_dir).name, "pair": estimate_e3(p["delta_plan_ns"], p["delta_meas_ns"], p["dts_ns"])}
+    p = p[~p["warmup"] & p["usable"]]
+    args = (p["delta_plan_ns"], p["delta_meas_ns"], p["dts_ns"])
+    return {"run": Path(run_dir).name, "pairs_measured": n_pairs, "pairs_dropped_skipped_or_late": n_pairs - len(p),
+            "pair": estimate_e3(*args), "pair_gap200": estimate_e3(*args, min_gap_us=PAIR_MIN_GAP_SECONDARY_US)}
 
 
 def main() -> int:

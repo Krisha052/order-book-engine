@@ -1,4 +1,6 @@
-# Milestone 4: micro-batching (behavior (a))
+# Milestone 4, exploratory sweep: micro-batching (behavior (a))
+
+> Superseded by the confirmatory sweep in `batching.md`. Kept as the record of the first sweep, whose false detections led to the confirmatory rules in DESIGN.md section 9. Its raw runs are archived as `runs/archive/20261210T222207Z_batching.tar.gz` (not in git).
 
 Can a participant who sees only its own messages tell that the exchange processes orders in micro-batches, and measure the batch interval N? Three estimators, each using only the probe's logs, were run against exchanges batching at eight intervals and against exchanges with batching off. Scoring against the exchange's config and truth log is done by separate code (`analysis/score_batching.py`). Methods: DESIGN.md section 9.
 
@@ -165,13 +167,13 @@ The phase estimates differ between runs by the clock drift, which itself changes
 
 ## 4. Figures
 
-![Accuracy](img/batching_accuracy.png)
+![Accuracy](img/batching_exploratory_accuracy.png)
 
-![Sawtooth](img/batching_sawtooth.png)
+![Sawtooth](img/batching_exploratory_sawtooth.png)
 
 Median round trip against the modelled wait (data points; one run per panel) with a line of slope 1 through them. A flat profile would mean the round trip does not depend on where in the window the order arrived.
 
-![Pairs](img/batching_pairs.png)
+![Pairs](img/batching_exploratory_pairs.png)
 
 ## 5. From the truth log (not available to a participant)
 

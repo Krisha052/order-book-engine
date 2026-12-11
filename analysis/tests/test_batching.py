@@ -120,5 +120,39 @@ class EstimatorE3(unittest.TestCase):
         self.assertIsNone(B.pick_fundamental(periods, np.array([False] * 3), np.zeros(3)))
 
 
+class ConfirmatoryRules(unittest.TestCase):
+    def test_merge_close(self):
+        self.assertEqual(B.merge_close([10, 0, 3, 5, 6, 20, 26], 5).tolist(), [0, 6, 20, 26])
+        self.assertEqual(B.merge_close([], 5).tolist(), [])
+
+    def test_bursts_alone_are_not_detected_after_merging(self):
+        # Poisson timestamps plus bursts of 4 messages processed together (what a
+        # sender stall produced in the exploratory controls). No periodicity.
+        rng = np.random.default_rng(11)
+        t = np.cumsum(rng.exponential(2000.0, 18000))
+        starts = rng.choice(t, 400, replace=False)
+        bursts = (starts[:, None] + rng.uniform(0, 3, (400, 3))).ravel()
+        ts = np.sort(np.r_[t, bursts]).astype(np.int64)
+        self.assertFalse(B.estimate_e1(B.merge_close(ts, B.MERGE_US))["detected"])
+
+    def test_drift_that_changes_during_the_run(self):
+        # UTC runs 900 ppm fast at the start and 100 ppm at the end (a slew).
+        rng = np.random.default_rng(8)
+        n_us, seconds = 100, 40.0
+        arr = np.cumsum(rng.exponential(2e6, int(seconds * 500))) + 1e6
+        k = np.ceil(arr / (n_us * 1000.0))
+        proc = k * n_us * 1000.0 + rng.uniform(0, 1500, arr.size)
+        T = seconds * 1e9
+        drift = lambda x: (900e-6 * x - (800e-6 / (2 * T)) * x * x)  # integral of 900 -> 100 ppm
+        utc = 1.7e18 + proc + drift(proc)
+        ts = (utc // 1000).astype(np.int64)
+        e = B.estimate_e1(ts)
+        self.assertTrue(e["detected"])
+        self.assertEqual(e["n_hat_grid_us"], n_us)
+        target = n_us * ((utc[-1] - utc[0]) / (proc[-1] - proc[0]))
+        self.assertLessEqual(e["n_ci_us"][0], target)
+        self.assertGreaterEqual(e["n_ci_us"][1], target)
+
+
 if __name__ == "__main__":
     unittest.main()

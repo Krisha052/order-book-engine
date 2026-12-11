@@ -119,9 +119,9 @@ experiment: bin/obexchange bin/obprobe
 baseline-runs: bin/obexchange bin/obprobe
 	$(PY) -m analysis.run_experiment --exp baseline --seeds 1,2,3,4,5
 
-# Milestone 4: 8 intervals x 3 replicates + 6 controls, each an E0 run and a pairs run (~35 min).
+# Milestone 4 confirmatory sweep: 8 intervals x 3 replicates + 6 controls, seeds 401-406 (~35 min).
 batching-sweep: bin/obexchange bin/obprobe
-	$(PY) -m analysis.batching_sweep
+	$(PY) -m analysis.batching_sweep --first-seed 401
 
 # Uses the newest run set of $(EXP) unless RUNSET=runs/<set> is given.
 report: pyenv

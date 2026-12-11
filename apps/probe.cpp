@@ -63,6 +63,16 @@ struct Options {
   // How the receiver waits for data: "poll" calls poll(0) over all sockets each
   // pass; "spin" calls recv(MSG_DONTWAIT) on each socket directly.
   std::string recv_mode = "poll";
+  // A NewOrder whose planned time passed more than this is skipped (with its
+  // cancel) instead of being sent late; 0 = never skip.
+  double skip_late_us = 10.0;
+};
+
+struct SkipRec {
+  std::uint32_t trial = 0;
+  std::uint16_t session = 0;
+  std::int64_t planned_ns = 0;  // absolute steady ns
+  std::int64_t t_decide_ns = 0;
 };
 
 [[noreturn]] void usage(const char* msg) {
@@ -72,7 +82,7 @@ struct Options {
                "  [--run-id ID] [--host 127.0.0.1] [--seed 1] [--trials 20000] [--mean-gap-us 2000]\n"
                "  [--cancel-offset-us 200] [--sessions 4] [--warmup 500] [--price-lo 1000] [--price-hi 1999]\n"
                "  [--session-id-base 101] [--drain-timeout-ms 3000] [--sender-cpu N] [--receiver-cpu N]\n"
-               "  [--sender-wait spin|sleep] [--recv-mode poll|spin]\n"
+               "  [--sender-wait spin|sleep] [--recv-mode poll|spin] [--skip-late-us 10 (0 = never skip)]\n"
                "  pairs: [--pairs-per-delta 200] [--deltas 20] [--delta-lo-us 1] [--delta-hi-us 4000]\n"
                "         [--pair-gap-us 5000] [--warmup-pairs 50]\n");
   std::exit(2);
@@ -105,6 +115,7 @@ Options parse(int argc, char** argv) {
     else if (a == "--receiver-cpu") o.receiver_cpu = static_cast<int>(num());
     else if (a == "--sender-wait") o.sender_wait = v;
     else if (a == "--recv-mode") o.recv_mode = v;
+    else if (a == "--skip-late-us") o.skip_late_us = std::strtod(v, nullptr);
     else if (a == "--pairs-per-delta") o.pairs.pairs_per_delta = static_cast<std::uint32_t>(num());
     else if (a == "--deltas") o.pairs.deltas = static_cast<std::uint32_t>(num());
     else if (a == "--delta-lo-us") o.pairs.delta_lo_us = std::strtod(v, nullptr);
@@ -213,7 +224,12 @@ class Probe {
         sends_(schedule_.size() + 4 * o.e0.sessions + 16),
         recvs_(4 * schedule_.size() + 4 * o.e0.sessions + 1024),
         md_(4 * schedule_.size() + 1024),
-        clock_(static_cast<std::size_t>(schedule_.back().planned_ns / 100'000'000) + 64) {}
+        clock_(static_cast<std::size_t>(schedule_.back().planned_ns / 100'000'000) + 64) {
+    std::uint32_t max_trial = 0;
+    for (const Action& a : schedule_) max_trial = std::max(max_trial, a.trial);
+    skipped_.assign(max_trial + 1, 0);
+    skips_.reserve(max_trial + 1);
+  }
 
   int run();
 
@@ -234,6 +250,9 @@ class Probe {
   RecordBuffer<RecvRec> recvs_;  // main thread (logon), then receiver thread
   RecordBuffer<MdRec> md_;       // receiver thread
   RecordBuffer<ClockRec> clock_; // sender thread
+  std::vector<SkipRec> skips_;    // sender thread (reserved up front)
+  std::vector<char> skipped_;     // sender thread: per trial, order was skipped
+  std::uint64_t sent_msgs_ = 0;   // sender thread: NewOrders and Cancels actually sent
   std::uint64_t read_id_ = 0;    // receiver thread
   std::uint64_t md_packets_ = 0, md_heartbeats_ = 0, md_gaps_ = 0, next_feed_seq_ = 0;
   std::uint64_t unexpected_ = 0;  // Reject/Fill counts, for the summary
@@ -397,14 +416,16 @@ void Probe::sender_main() {
   std::int64_t next_clock = t0 + 100'000'000;
   std::uint8_t buf[kMaxMessageSize];
   const bool sleep_wait = opt_.sender_wait == "sleep";
+  const auto skip_ns = static_cast<std::int64_t>(opt_.skip_late_us * 1000.0);
   for (const Action& a : schedule_) {
     const std::int64_t target = t0 + a.planned_ns;
     if (sleep_wait) {
       const std::int64_t ahead = target - steady_ns() - 300'000;
       if (ahead > 0) std::this_thread::sleep_for(std::chrono::nanoseconds(ahead));
     }
+    std::int64_t now;
     for (;;) {
-      const std::int64_t now = steady_ns();
+      now = steady_ns();
       if (now >= target) break;
       // Clock samples only when the next send is far away (> 200 us).
       if (now >= next_clock && target - now > 200'000) {
@@ -413,6 +434,13 @@ void Probe::sender_main() {
       }
       cpu_relax();
     }
+    if (a.action == 'O' && skip_ns > 0 && now - target > skip_ns) {
+      skipped_[a.trial] = 1;  // overdue: skip it (and later its cancel) rather than send a burst
+      skips_.push_back({a.trial, a.session, target, now});
+      continue;
+    }
+    if (a.action == 'X' && skipped_[a.trial]) continue;
+    ++sent_msgs_;
     Session& s = sessions_[a.session];
     SendRec r;
     r.planned_ns = target;
@@ -437,8 +465,8 @@ void Probe::sender_main() {
     if (!ok) ++send_failures_;
     sends_.push(r);
   }
-  // Every NewOrder and Cancel gets exactly one response in E0.
-  const std::uint64_t expected = schedule_.size();
+  // Every NewOrder and Cancel sent gets exactly one response.
+  const std::uint64_t expected = sent_msgs_;
   const std::int64_t drain_start = steady_ns();
   const std::int64_t deadline = drain_start + opt_.drain_timeout_ms * 1'000'000;
   while (sh_.responses.load(std::memory_order_acquire) < expected && steady_ns() < deadline) cpu_relax();
@@ -486,6 +514,16 @@ bool Probe::write_outputs(const std::string& status) {
   ok &= write_md_csv((dir / "md.csv").string(), md_.rows());
   ok &= write_schedule_csv((dir / "schedule.csv").string(), info_, schedule_);
   ok &= write_clock_csv((dir / "clock.csv").string(), clock_.rows());
+  // Skipped NewOrders (their cancels were not sent either). Always written, possibly empty.
+  if (std::FILE* f = std::fopen((dir / "skipped.csv").c_str(), "w")) {
+    std::fprintf(f, "trial,session_id,planned_ns,t_decide_ns,lateness_ns\n");
+    for (const SkipRec& k : skips_)
+      std::fprintf(f, "%u,%u,%" PRId64 ",%" PRId64 ",%" PRId64 "\n", k.trial, info_.session_ids[k.session],
+                   k.planned_ns, k.t_decide_ns, k.t_decide_ns - k.planned_ns);
+    std::fclose(f);
+  } else {
+    ok = false;
+  }
 
   std::vector<std::int64_t> late;
   for (const SendRec& r : sends_.rows())
@@ -493,10 +531,10 @@ bool Probe::write_outputs(const std::string& status) {
 
   if (std::FILE* f = std::fopen((dir / "probe_summary.txt").c_str(), "w")) {
     std::fprintf(f, "status=%s\n", status.c_str());
-    std::fprintf(f, "scheduled_messages=%zu sent=%zu send_failures=%" PRIu64 "\n", schedule_.size(),
-                 sends_.rows().size(), send_failures_);
+    std::fprintf(f, "scheduled_messages=%zu sent=%zu send_failures=%" PRIu64 " skipped_orders=%zu skip_late_us=%.1f\n",
+                 schedule_.size(), sends_.rows().size(), send_failures_, skips_.size(), opt_.skip_late_us);
     std::fprintf(f, "responses=%" PRIu64 " expected=%zu rejects_or_fills=%" PRIu64 " drained=%d drain_ms=%.3f\n",
-                 sh_.responses.load(), schedule_.size(), unexpected_, drained_ ? 1 : 0,
+                 sh_.responses.load(), static_cast<std::size_t>(sent_msgs_), unexpected_, drained_ ? 1 : 0,
                  static_cast<double>(drain_ns_) / 1e6);
     std::fprintf(f, "md_packets=%" PRIu64 " md_heartbeats=%" PRIu64 " md_gaps=%" PRIu64 "\n", md_packets_,
                  md_heartbeats_, md_gaps_);
@@ -529,10 +567,10 @@ bool Probe::write_outputs(const std::string& status) {
                  "{\n  \"run_id\": \"%s\",\n  \"experiment\": \"%s\",\n  \"seed\": %" PRIu64
                  ",\n  \"trials\": %u,\n  \"mean_gap_us\": %s,\n  \"cancel_offset_us\": %.3f,\n"
                  "  \"sessions\": %u,\n  \"session_ids\": [%s],\n  \"warmup\": %u,\n  \"price_lo\": %" PRId64
-                 ",\n  \"price_hi\": %" PRId64 ",\n  \"t0_steady_ns\": %" PRId64 ",\n  \"sender_wait\": \"%s\",\n  \"recv_mode\": \"%s\",\n  \"pairs\": %s,\n  \"status\": \"%s\"\n}\n",
+                 ",\n  \"price_hi\": %" PRId64 ",\n  \"t0_steady_ns\": %" PRId64 ",\n  \"sender_wait\": \"%s\",\n  \"recv_mode\": \"%s\",\n  \"skip_late_us\": %.1f,\n  \"skipped_orders\": %zu,\n  \"pairs\": %s,\n  \"status\": \"%s\"\n}\n",
                  info_.run_id.c_str(), info_.experiment.c_str(), p.seed, trials, e0_gap,
                  p.cancel_offset_us, p.sessions, sids.c_str(), warmup, p.price_lo, p.price_hi, info_.t0,
-                 opt_.sender_wait.c_str(), opt_.recv_mode.c_str(), pairs_json, status.c_str());
+                 opt_.sender_wait.c_str(), opt_.recv_mode.c_str(), opt_.skip_late_us, skips_.size(), pairs_json, status.c_str());
     std::fclose(f);
   } else {
     ok = false;

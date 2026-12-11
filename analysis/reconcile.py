@@ -63,11 +63,15 @@ def reconcile(run_dir: Path) -> Result:
     sends = [o for o in orders if o["dir"] == "send" and o["msg_type"] in ("O", "X")]
     recvs = [o for o in orders if o["dir"] == "recv"]
 
-    # 1. Every scheduled action was sent exactly once.
-    planned = Counter((s["trial"], s["action"]) for s in schedule)
+    # 1. Every scheduled action was sent exactly once, except NewOrders the probe
+    # skipped because they were overdue (logged in skipped.csv), and their cancels.
+    skipped = {k["trial"] for k in read_csv(run_dir / "skipped.csv")} if (run_dir / "skipped.csv").exists() else set()
+    sent_trials = {s["trial"] for s in sends if s["msg_type"] == "O"}
+    r.add("skipped orders were never sent", not (skipped & sent_trials), f"{len(skipped)} skipped")
+    planned = Counter((s["trial"], s["action"]) for s in schedule if s["trial"] not in skipped)
     sent = Counter((s["trial"], s["msg_type"]) for s in sends)
-    r.add("every scheduled message sent exactly once", planned == sent,
-          f"{sum(planned.values())} scheduled, {sum(sent.values())} sent")
+    r.add("every scheduled message sent exactly once (skipped orders and their cancels excepted)", planned == sent,
+          f"{sum(planned.values())} scheduled and not skipped, {sum(sent.values())} sent")
 
     # 2. One Ack per NewOrder, one CancelAck per Cancel, nothing else.
     kinds = Counter(o["msg_type"] for o in recvs)

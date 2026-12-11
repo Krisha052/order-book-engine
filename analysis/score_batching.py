@@ -48,8 +48,11 @@ def score(e0_run: Path, pairs_run: Path, est: dict, repo: Path) -> dict:
     e1, e2, e3 = est["e0_run"]["phase"], est["e0_run"]["sawtooth"], est["pairs_run"]["pair"] if "pairs_run" in est else None
     out = {"enabled": enabled, "n_us": n, "phase": {"correct": e1["detected"] == enabled},
            "sawtooth": {"correct": e2["detected"] == enabled}}
+    e3b = est["pairs_run"].get("pair_gap200") if "pairs_run" in est else None
     if e3 is not None:
         out["pair"] = {"correct": e3["detected"] == enabled}
+    if e3b is not None:
+        out["pair_gap200"] = {"correct": e3b["detected"] == enabled}
     if not enabled:
         return out
     bt = batch_truth(e0_run, n)
@@ -57,20 +60,33 @@ def score(e0_run: Path, pairs_run: Path, est: dict, repo: Path) -> dict:
     if e1["detected"]:
         lo, hi = e1["n_ci_us"]
         p = e1["n_hat_us"]
-        x = (bt["boundary_utc_us"] - e1["phase_ref_utc_us"]) * (2 * np.pi / p)
+        # Target: the average window length in exchange_ts units over the span the
+        # estimator saw = N x (UTC change / steady change) between the batches at its ends.
+        b = pd.read_csv(Path(e0_run) / "truth" / "batches.csv")
+        t0, t1 = (x * 1000 for x in e1["t_span_utc_us"])
+        span = b[(b["utc_start_ns"] >= t0) & (b["utc_start_ns"] <= t1)]
+        rate = ((span["utc_start_ns"].iloc[-1] - span["utc_start_ns"].iloc[0])
+                / (span["t_start_ns"].iloc[-1] - span["t_start_ns"].iloc[0]))
+        target = n * rate
+        # Phase target: boundaries in the first block, folded at the period the
+        # estimator used there (its phase is defined in that block).
+        bu = bt["boundary_utc_us"]
+        blk = bu[(bu >= e1["phase_ref_utc_us"]) & (bu < e1["phase_ref_utc_us"] + e1["phase_block_us"])]
+        x = (blk - e1["phase_ref_utc_us"]) * (2 * np.pi / p)
         true_phase = float((np.angle(np.exp(1j * x).sum()) % (2 * np.pi)) * p / (2 * np.pi))
-        out["phase"].update({"n_hat_us": p, "rel_err": (p - bt["n_utc_us"]) / bt["n_utc_us"],
-                          "covers": lo <= bt["n_utc_us"] <= hi, "drift_ppm_true": (bt["utc_rate"] - 1) * 1e6,
-                          "drift_ppm_est": e1["drift_ppm"],
-                          "phase_err_us": wrap(e1["phase_us"] - true_phase, p)})
+        out["phase"].update({"n_hat_us": p, "target_us": float(target), "rel_err": (p - target) / target,
+                             "covers": bool(lo <= target <= hi), "drift_ppm_true": (rate - 1) * 1e6,
+                             "drift_ppm_est": e1["drift_ppm"],
+                             "phase_err_us": wrap(e1["phase_us"] - true_phase, p)})
     if e2["detected"]:
         true_phase = (bt["origin_ns"] - e2["phase_ref_steady_ns"]) / 1000.0 % n
         out["sawtooth"].update({"n_hat_us": e2["n_hat_us"], "exact": e2["n_hat_us"] == n, "slope": e2["slope"],
                           "slope_ci": e2["slope_ci"], "phase_offset_us": wrap(true_phase - e2["phase_us"], n)})
-    if e3 is not None and e3["detected"]:
-        lo, hi = e3["n_ci_us"]
-        out["pair"].update({"n_hat_us": e3["n_hat_us"], "rel_err": (e3["n_hat_us"] - n) / n,
-                          "covers": lo <= n <= hi})
+    for key, e in (("pair", e3), ("pair_gap200", e3b)):
+        if e is not None and e["detected"]:
+            lo, hi = e["n_ci_us"]
+            out[key].update({"n_hat_us": e["n_hat_us"], "rel_err": (e["n_hat_us"] - n) / n,
+                             "covers": bool(lo <= n <= hi)})
     return out
 
 
