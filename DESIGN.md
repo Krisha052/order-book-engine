@@ -345,6 +345,41 @@ Analysis (all three use only the probe's files, as before):
 
 The parameter ranges for blind draws will be set after milestones 4 and 5 measure what this machine can detect. For example, the shortest batch interval or smallest delay slope that stands out from scheduler noise. Those detection floors will be reported as findings in their own right.
 
+### Blind test of micro-batching (rules fixed before any blind code or run)
+
+Everything in this subsection was committed before the code that implements it and before any blind run. Nothing here may change after a blind run has started; if something has to change, the whole blind set is discarded and reported as discarded.
+
+**Detection rule (frozen).** The estimators and all their constants are exactly those of the confirmatory rules above.
+- An estimator *detects* only if its own test is significant **and** its N̂ ≤ 2,000 µs. An N̂ above 2,000 µs (outside the tested range) counts as no detection.
+- **Batching is called only if phase and sawtooth both detect and their estimates agree within 10%:** |N̂_phase − N̂_sawtooth| ≤ 0.10 × min(N̂_phase, N̂_sawtooth).
+- The reported N̂ is the phase estimate. (It is in `exchange_ts` µs; the UTC/steady drift is under 0.1% on this machine, far inside the 10% tolerance, so it is not converted.)
+- pair (primary and 200 µs-gap versions) is computed and reported for every run, but never decides a detection or an estimate.
+
+**Draws.**
+- 40 runs, labelled B01–B40 in run order. Each run is one E0 run and one pairs run against a fresh exchange, as in the sweeps.
+- A script draws a 256-bit secret seed from the operating system. From it, for each run independently: batching off with probability 0.25; otherwise N is drawn log-uniformly over [10, 2,000] µs and rounded to a whole µs (the config allows only whole µs). The number of off runs is therefore not fixed and is not known in advance.
+- Only SHA-256(seed) is committed before the runs. The seed is revealed after scoring, so anyone can re-run the draw and check every N.
+- Probe seeds are public and fixed: 601–640, one per run (the same seed for its E0 and pairs runs). They carry no information about N.
+
+**Sealing.**
+- Everything that reveals N goes into a sealed area: the drawn configs, the exchange's truth log (`truth/`), the exchange's own output and summary, and the reconciler's detailed output. Only the probe's files and a run's metadata with no config contents, config path or config hash go into the visible area, `blind/<set>/visible/B..`.
+- The drawn configs are encrypted (AES-256, `openssl enc`) into `blind/<set>/sealed_configs.enc` with a random key kept outside the repository, in `~/.exlab/blind/<set>/` next to the seed. The truth logs are packed into one archive whose SHA-256 is recorded. Before any analysis, a commit records SHA-256(seed), the hash of `sealed_configs.enc`, and the hash of the truth-log archive.
+- The blind analysis (`analysis/blind_estimate.py`) reads only `visible/` and refuses any path outside it. `analysis/score_blind.py` is the only code that decrypts or opens sealed files, and it refuses to run unless `blind/<set>/estimates.json` is committed in git, unmodified, at HEAD.
+- Limitation, stated plainly: the key is on the same machine, so sealing stops the analysis code (and accidents) from seeing N, not a determined person. The public guarantee is the order of commits in git history: seed hash and sealed hashes → estimates → reveal (seed, key and scores), and the reveal can be checked against the committed hashes.
+- Reconciliation still runs on every run, on the sealed side; only PASS or FAIL is visible. A run that fails is not rerun: it is reported as failed and excluded from the rates, with the count stated.
+
+**Conditions.** AC power, Low Power Mode off, sleep prevented, clean working tree, binaries built from the committed code; the runner refuses to start otherwise. Nothing in the repository is edited while the blind runs are in progress.
+
+**Scoring (frozen).**
+- A batching run is **correct** if batching was called and |N̂ − N| ≤ 0.10 × N. A batching-off run is **correct** if batching was not called.
+- **Sensitivity:** batching runs where batching was called, over all batching runs; also reported is the stricter count of called **and** N within 10%.
+- **False detections:** off runs where batching was called, over all off runs.
+- Every rate is given with an exact (Clopper-Pearson) 95% interval.
+- **Per-run table:** for every run, truth (N or off), phase N̂ and p, sawtooth N̂ and p, pair N̂ (both versions), decision, relative error of N̂, and correct or not. Every run is reported, including misses and failures.
+- With about 10 off runs, the blind false-detection interval will be wide. The 30 earlier controls (section 8 of `reports/batching.md`) stay the main evidence for the false-detection rate; the blind runs check that it holds when the analysis cannot know the truth.
+
+**Commands (to be built).** `make blind-batching` draws, seals and runs; `make blind-estimate` writes `estimates.json`, which is then committed; `make blind-score` unseals, scores and writes `reports/blind_batching.md`.
+
 ## 10. Testing
 
 | Level | What | How |
