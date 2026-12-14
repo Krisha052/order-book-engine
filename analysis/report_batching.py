@@ -103,6 +103,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("set_dir")
     ap.add_argument("--extra-controls", help="an E0 run set with batching off (phase and sawtooth only)")
+    ap.add_argument("--more-controls", action="append", default=[],
+                    help="a batching-off control set from batching_sweep (repeatable); adds section 8")
     ap.add_argument("--out", default=str(REPO / "reports"))
     args = ap.parse_args()
     set_dir = Path(args.set_dir).resolve()
@@ -448,6 +450,70 @@ def main() -> int:
     md.append("- **Clock drift is not constant.** The UTC/steady rate differs between runs (section 5); the "
               "baseline report measured −15 ppm earlier the same day. A participant can only measure it, as the "
               "phase estimator does.")
+    # ---------------------------------------------------------------- role of each estimator
+    md.append("## 7. Which estimators to use (decision after this sweep)\n")
+    big = [l for l in labels if not l.startswith("off") and int(l.split("_")[0][1:]) >= 500]
+    small = [l for l in labels if not l.startswith("off") and int(l.split("_")[0][1:]) < 500]
+    r_big = sum(right("pair", sc[l]["pair"]) for l in big)
+    r_small = sum(right("pair", sc[l]["pair"]) for l in small)
+    r2_big = sum(right("pair_gap200", sc[l]["pair_gap200"]) for l in big)
+    md.append("- **phase and sawtooth are the batching detectors** for blind mode: both detected every batching "
+              "run with N right and did not fire on the controls of this sweep (section 8 adds more controls).")
+    md.append(f"- **pair is a secondary check only, and only for N ≥ 500 µs.** Its model assumes the exchange "
+              "receives a pair exactly as far apart as it was sent; in fact gaps sometimes shrink on the way to "
+              "the engine, which inflates N̂ and produces occasional false detections. Below its minimum gap it "
+              "cannot measure N at all. In this sweep the primary version had N right in "
+              f"{r_small}/{len(small)} runs with N < 500 µs (some only through degenerate intervals) and "
+              f"{r_big}/{len(big)} with N ≥ 500 µs; the 200 µs-gap version {r2_big}/{len(big)} with N ≥ 500 µs and "
+              "no detections below 200 µs. A pair result is reported next to the main detectors but never decides "
+              "a detection or an estimate. Fixing it would need a model of how gaps compress before the engine; "
+              "that redesign is not planned for now.\n")
+
+    # ---------------------------------------------------------------- pooled controls
+    if args.more_controls:
+        md.append("## 8. False detections across all controls\n")
+        md.append("Every batching-off control run, analysed with the same frozen rules (DESIGN.md section 9). "
+                  "The additional control sets were run after this report's rules and code were committed, with no "
+                  "change to either; their results were not used to change anything.\n")
+        sets = [(set_dir, [l for l in labels if l.startswith("off")], conds, est)]
+        for extra_set in args.more_controls:
+            xd = Path(extra_set).resolve()
+            xc = conditions(xd)
+            xl = sorted((l for l in xc if l.startswith("off")), key=sort_key)
+            xe = {l: cached_estimates(xd, l, xc[l]) for l in xl}
+            sets.append((xd, xl, xc, xe))
+        rows, tot = [], defaultdict(int)
+        n_all = 0
+        for sd, ls, cs, es in sets:
+            ms = [json.loads((cs[l][k] / "meta.json").read_text()) for l in ls for k in ("e0", "pairs")]
+            seeds = sorted({m["seed"] for m in ms})
+            prov = ", ".join(sorted({f"`{m['git_commit'][:7]}`" + (" dirty" if m["git_dirty"] else "")
+                                     for m in ms})) + "; " + ", ".join(sorted({m["power_source"] for m in ms})) \
+                + "; LPM " + ", ".join(sorted({m["low_power_mode"] for m in ms}))
+            cells = [f"`runs/{sd.name}`", f"{seeds[0]}–{seeds[-1]}", str(len(ls)), prov]
+            for name in ("phase", "sawtooth", "pair", "pair_gap200"):
+                k = sum(es[l][run_key(name)][name]["detected"] for l in ls)
+                tot[name] += k
+                cells.append(str(k))
+            n_all += len(ls)
+            rows.append(cells)
+        total = ["**all controls**", "", f"**{n_all}**", ""]
+        for name in ("phase", "sawtooth", "pair", "pair_gap200"):
+            lo, hi = binom_ci(tot[name], n_all)
+            total.append(f"**{tot[name]}/{n_all}** (95% CI {lo:.1%}–{hi:.1%})")
+        rows.append(total)
+        md.append(md_table(["Control set", "Seeds", "Runs", "Code; power; Low Power Mode", "phase false",
+                            "sawtooth false", "pair false (secondary)", "pair 200 µs false (secondary)"], rows) + "\n")
+        md.append("Intervals are exact (Clopper-Pearson) 95% intervals for the per-run false-detection rate. The "
+                  "design rate is at most 1% per estimator (α = 0.01 family-wise per run). The older baseline-report "
+                  "runs (section 1, made with the probe that sent late orders) are not pooled here.\n")
+        for sd, ls, cs, es in sets[1:]:
+            fired = [(l, n, es[l][run_key(n)][n]) for l in ls for n in ("phase", "sawtooth")
+                     if es[l][run_key(n)][n]["detected"]]
+            for l, n, e in fired:
+                md.append(f"- `{sd.name}` {l}: **{n}** fired, N̂ = {e['n_hat_us']:.2f} µs, p = {e['p_value']:.2g}.")
+        md.append("")
+
     (out_dir / "batching.md").write_text("\n".join(md) + "\n")
     print(f"wrote {out_dir / 'batching.md'} and 3 images")
     return 0

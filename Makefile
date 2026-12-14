@@ -22,7 +22,7 @@ VPY     := $(VENV)/bin/python
 EXP     ?= baseline
 SEED    ?= 1
 
-.PHONY: all test integration integration-batch integration-probe tsan bench clean probe pyenv pytest experiment baseline-runs batching-sweep report
+.PHONY: all test integration integration-batch integration-probe tsan bench clean probe pyenv pytest experiment baseline-runs batching-sweep batching-controls report
 
 all: bin/obbench bin/obgen bin/obreplay bin/obexchange bin/obprobe
 
@@ -123,9 +123,13 @@ baseline-runs: bin/obexchange bin/obprobe
 batching-sweep: bin/obexchange bin/obprobe
 	$(PY) -m analysis.batching_sweep --first-seed 401
 
+# 24 more batching-off controls (seeds 501-524), same frozen rules, for the false-detection rate (~30 min).
+batching-controls: bin/obexchange bin/obprobe
+	$(PY) -m analysis.batching_sweep --name batching_controls --reps 0 --controls 24 --first-seed 501
+
 # Uses the newest run set of $(EXP) unless RUNSET=runs/<set> is given.
 report: pyenv
-	$(VPY) -m analysis.report_$(EXP) $(or $(RUNSET),$$(cat runs/latest_$(EXP))) $(if $(INVSET),--investigation $(INVSET)) $(if $(CTRLSET),--extra-controls $(CTRLSET))
+	$(VPY) -m analysis.report_$(EXP) $(or $(RUNSET),$$(cat runs/latest_$(EXP))) $(if $(INVSET),--investigation $(INVSET)) $(if $(CTRLSET),--extra-controls $(CTRLSET)) $(if $(MORECTRL),--more-controls $(MORECTRL))
 
 bench: bin/obbench
 	./bin/obbench --events 5000000 --runs 5

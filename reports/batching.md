@@ -287,3 +287,8 @@ Read by the scorer only, to explain the results above.
 - **N is assumed to be a whole number of µs** on the exchange's steady clock (the config only allows that); the phase estimator's grid relies on it before the drift refinement.
 - **The sawtooth estimator uses the fact that the probe and the exchange share a steady clock** on this machine. Across machines it would need its own drift fit, like the phase estimator.
 - **Clock drift is not constant.** The UTC/steady rate differs between runs (section 5); the baseline report measured −15 ppm earlier the same day. A participant can only measure it, as the phase estimator does.
+## 7. Which estimators to use (decision after this sweep)
+
+- **phase and sawtooth are the batching detectors** for blind mode: both detected every batching run with N right and did not fire on the controls of this sweep (section 8 adds more controls).
+- **pair is a secondary check only, and only for N ≥ 500 µs.** Its model assumes the exchange receives a pair exactly as far apart as it was sent; in fact gaps sometimes shrink on the way to the engine, which inflates N̂ and produces occasional false detections. Below its minimum gap it cannot measure N at all. In this sweep the primary version had N right in 5/15 runs with N < 500 µs (some only through degenerate intervals) and 7/9 with N ≥ 500 µs; the 200 µs-gap version 9/9 with N ≥ 500 µs and no detections below 200 µs. A pair result is reported next to the main detectors but never decides a detection or an estimate. Fixing it would need a model of how gaps compress before the engine; that redesign is not planned for now.
+

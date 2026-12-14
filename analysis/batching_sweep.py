@@ -41,6 +41,8 @@ def main() -> int:
     ap.add_argument("--reps", type=int, default=3, help="replicates per N")
     ap.add_argument("--controls", type=int, default=6, help="runs with batching off")
     ap.add_argument("--first-seed", type=int, default=301)
+    ap.add_argument("--name", default="batching",
+                    help="set name: runs/<stamp>_<name>, pointer runs/latest_<name>")
     ap.add_argument("--order-seed", type=int, default=2026, help="seed for the run order")
     ap.add_argument("--exchange", default="bin/obexchange")
     ap.add_argument("--probe", default="bin/obprobe")
@@ -53,12 +55,12 @@ def main() -> int:
         print(f"Low Power Mode is {lpm}; the sweep needs it off.", file=sys.stderr)
         return 2
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    set_dir = rx.REPO / "runs" / f"{stamp}_batching"
+    set_dir = rx.REPO / "runs" / f"{stamp}_{args.name}"
     (set_dir / "configs").mkdir(parents=True)
-    (rx.REPO / "runs" / "latest_batching").write_text(str(set_dir) + "\n")
+    (rx.REPO / "runs" / f"latest_{args.name}").write_text(str(set_dir) + "\n")
 
     conds = []
-    for n in [int(x) for x in args.n.split(",") if x.strip()]:
+    for n in [int(x) for x in args.n.split(",") if x.strip()] if args.reps > 0 else []:
         cfg = set_dir / "configs" / f"batch_{n}.conf"
         cfg.write_text(CONFIG.format(enabled="true", n=n))
         conds += [(f"N{n}_r{r + 1}", cfg, args.first_seed + r) for r in range(args.reps)]
