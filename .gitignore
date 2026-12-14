@@ -6,3 +6,12 @@ build/
 runs/
 .venv/
 __pycache__/
+blind/latest
+blind/*/*
+!blind/*/manifest.json
+!blind/*/sealed_configs.enc
+!blind/*/estimates.json
+!blind/*/reveal.json
+blind/*_smoke/
+reports/*_smoke.md
+reports/img/*_smoke.png

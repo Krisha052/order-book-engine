@@ -22,7 +22,7 @@ VPY     := $(VENV)/bin/python
 EXP     ?= baseline
 SEED    ?= 1
 
-.PHONY: all test integration integration-batch integration-probe tsan bench clean probe pyenv pytest experiment baseline-runs batching-sweep batching-controls report
+.PHONY: all test integration integration-batch integration-probe tsan bench clean probe pyenv pytest experiment baseline-runs batching-sweep batching-controls blind-batching blind-estimate blind-score report
 
 all: bin/obbench bin/obgen bin/obreplay bin/obexchange bin/obprobe
 
@@ -126,6 +126,15 @@ batching-sweep: bin/obexchange bin/obprobe
 # 24 more batching-off controls (seeds 501-524), same frozen rules, for the false-detection rate (~30 min).
 batching-controls: bin/obexchange bin/obprobe
 	$(PY) -m analysis.batching_sweep --name batching_controls --reps 0 --controls 24 --first-seed 501
+
+# Blind test of micro-batching (DESIGN.md section 9): draw + seal + 40 runs (~50 min, AC power, clean tree),
+# then estimate from visible files only, commit estimates.json, then unseal and score.
+blind-batching: bin/obexchange bin/obprobe
+	$(PY) -m analysis.blind_batching run
+blind-estimate: pyenv
+	$(VPY) -m analysis.blind_batching estimate $(if $(BLINDSET),--set $(BLINDSET))
+blind-score: pyenv
+	$(VPY) -m analysis.blind_batching score $(if $(BLINDSET),--set $(BLINDSET))
 
 # Uses the newest run set of $(EXP) unless RUNSET=runs/<set> is given.
 report: pyenv

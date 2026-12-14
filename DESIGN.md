@@ -385,7 +385,7 @@ Everything in this subsection was committed before the code that implements it a
   3. *(amended)* **Pooled false-detection rate:** the blind decision rule applied to the 30 earlier controls (their estimates as cached in the archived sets `20261213T221436Z_batching` and `20261214T160927Z_batching_controls`), pooled with the blind off runs.
 - With about 10 off runs, the blind false-detection interval will be wide. The 30 earlier controls (section 8 of `reports/batching.md`) stay the main evidence for the false-detection rate; the blind runs check that it holds when the analysis cannot know the truth.
 
-**Commands (to be built).** `make blind-batching` draws, seals and runs; `make blind-estimate` writes `estimates.json`, which is then committed; `make blind-score` unseals, scores and writes `reports/blind_batching.md`.
+**Commands.** `make blind-batching` draws, seals and runs (`analysis/blind_batching.py run`; it refuses to start without AC power, with Low Power Mode on, or with a dirty tree); then commit `blind/<set>/manifest.json` and `sealed_configs.enc`; `make blind-estimate` writes `estimates.json`, which is then committed; `make blind-score` checks the commits and hashes, unseals, re-draws from the seed, scores and writes `reports/blind_batching.md` (`analysis/report_blind_batching.py`). Unit tests: `analysis/tests/test_blind.py`.
 
 ## 10. Testing
 
