@@ -507,6 +507,15 @@ def main() -> int:
         md.append("Intervals are exact (Clopper-Pearson) 95% intervals for the per-run false-detection rate. The "
                   "design rate is at most 1% per estimator (α = 0.01 family-wise per run). The older baseline-report "
                   "runs (section 1, made with the probe that sent late orders) are not pooled here.\n")
+        shares = []
+        for sd, ls, cs, es in sets:
+            v = [es[l]["pairs_run"]["pair"]["bins"][0] for l in ls]
+            shares.append((sd.name, np.median([b["same"] / b["pairs"] for b in v]), v[0]["delta_us"]))
+        md.append("The pair estimator's false-detection rate differs a lot between the two control sets. Its "
+                  "weakness (section 7) is gaps that shrink before the engine, and how often that happens depends "
+                  "on the machine's state: the median share of pairs seen compressed at the smallest gap used was "
+                  + "; ".join(f"{sh:.1%} in `{n}` (gap about {d:.0f} µs)" for n, sh, d in shares)
+                  + ". This is why pair stays a secondary check; no rule was changed.\n")
         for sd, ls, cs, es in sets[1:]:
             fired = [(l, n, es[l][run_key(n)][n]) for l in ls for n in ("phase", "sawtooth")
                      if es[l][run_key(n)][n]["detected"]]

@@ -292,3 +292,19 @@ Read by the scorer only, to explain the results above.
 - **phase and sawtooth are the batching detectors** for blind mode: both detected every batching run with N right and did not fire on the controls of this sweep (section 8 adds more controls).
 - **pair is a secondary check only, and only for N ≥ 500 µs.** Its model assumes the exchange receives a pair exactly as far apart as it was sent; in fact gaps sometimes shrink on the way to the engine, which inflates N̂ and produces occasional false detections. Below its minimum gap it cannot measure N at all. In this sweep the primary version had N right in 5/15 runs with N < 500 µs (some only through degenerate intervals) and 7/9 with N ≥ 500 µs; the 200 µs-gap version 9/9 with N ≥ 500 µs and no detections below 200 µs. A pair result is reported next to the main detectors but never decides a detection or an estimate. Fixing it would need a model of how gaps compress before the engine; that redesign is not planned for now.
 
+## 8. False detections across all controls
+
+Every batching-off control run, analysed with the same frozen rules (DESIGN.md section 9). The additional control sets were run after this report's rules and code were committed, with no change to either; their results were not used to change anything.
+
+| Control set | Seeds | Runs | Code; power; Low Power Mode | phase false | sawtooth false | pair false (secondary) | pair 200 µs false (secondary) |
+|---|---|---|---|---|---|---|---|
+| `runs/20261213T221436Z_batching` | 401–406 | 6 | `2740501` dirty; AC Power; LPM off | 0 | 0 | 1 | 1 |
+| `runs/20261214T160927Z_batching_controls` | 501–524 | 24 | `5204e46`; AC Power; LPM off | 0 | 1 | 22 | 2 |
+| **all controls** |  | **30** |  | **0/30** (95% CI 0.0%–11.6%) | **1/30** (95% CI 0.1%–17.2%) | **23/30** (95% CI 57.7%–90.1%) | **3/30** (95% CI 2.1%–26.5%) |
+
+Intervals are exact (Clopper-Pearson) 95% intervals for the per-run false-detection rate. The design rate is at most 1% per estimator (α = 0.01 family-wise per run). The older baseline-report runs (section 1, made with the probe that sent late orders) are not pooled here.
+
+The pair estimator's false-detection rate differs a lot between the two control sets. Its weakness (section 7) is gaps that shrink before the engine, and how often that happens depends on the machine's state: the median share of pairs seen compressed at the smallest gap used was 1.3% in `20261213T221436Z_batching` (gap about 51 µs); 8.2% in `20261214T160927Z_batching_controls` (gap about 51 µs). This is why pair stays a secondary check; no rule was changed.
+
+- `20261214T160927Z_batching_controls` off_r4: **sawtooth** fired, N̂ = 4878.00 µs, p = 1.7e-06.
+
