@@ -1,0 +1,11 @@
+{
+  "set": "20261216T035936Z_batching",
+  "seed_hex": "e6257fb08493aec5e3764f2feb234da59820e02b0368d9d2a5ce74c650efefaf",
+  "key_hex": "1d24b46a800772e3b9951ada534d8ac55e0b438ec90c21a379c75728a82eb66c",
+  "checks": {
+    "seed matches committed hash": true,
+    "sealed_configs.enc matches committed hash": true,
+    "sealed_runs.tar.gz.enc matches committed hash": true,
+    "seed re-draw reproduces every sealed config": true
+  }
+}
