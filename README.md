@@ -143,6 +143,29 @@ To check that the tests catch real bugs, I planted three in scratch copies of th
 | New orders go to the front of their price level (FIFO violation) | 8 tests, including 4 unit tests and all 4 differential tests |
 | FOK liquidity check uses `>` instead of `>=` | 2 tests: a unit test and the aggressive-flow differential test |
 
+## Exchange reverse-engineering lab: micro-batching results
+
+The engine is wrapped, unchanged, in a TCP exchange with hidden behaviors; a probe client measures it from the outside and an analysis tries to infer each behavior (design: `DESIGN.md`, protocol: `PROTOCOL.md`). The first behavior is micro-batching: the exchange collects orders for N µs and processes them together. Every number below comes from the report named, generated from the runs listed there. All runs: Apple M1, AC power, Low Power Mode off, fixed seeds.
+
+**Confirmatory sweep** (`reports/batching.md`; `make batching-sweep`, seeds 401–406; `make batching-controls`, seeds 501–524; report: `make report EXP=batching CTRLSET=runs/20261210T213426Z_baseline MORECTRL=<controls set>`). The analysis rules were committed to `DESIGN.md` before these runs and not changed after.
+
+- **phase** (cluster timing of `exchange_ts`) and **sawtooth** (round trip against the send's position in the window) each detected batching in **24/24** runs with N from 10 µs to 2,000 µs, with N right in all 24 (phase: 95% interval covers the true value; sawtooth: exact on a 1 µs grid).
+- On 30 batching-off controls: phase **0/30** false detections (95% CI 0.0–11.6%), sawtooth **1/30** (0.1–17.2%). The combined blind rule below (both detect and agree within 10%) gives **0/30** (0.0–11.6%; `reports/blind_batching.md` section 2c).
+- The **pair** estimator (two orders a known gap apart) is unreliable below N = 500 µs and false-detected 23/30 controls; it is reported as a secondary check only and never decides.
+
+**Blind test** (`reports/blind_batching.md`; `make blind-batching`, `make blind-estimate`, `make blind-score`). 40 runs with configs drawn from a seed committed only as a hash (34 batching, N log-uniform in 10–2,000 µs; 6 off); the estimates were committed before the configs were decrypted. Batching is called only if phase and sawtooth both detect, agree within 10% and are ≤ 2,200 µs; a run is correct if the call matches and N̂ is within 10% of N.
+
+| Primary (failed runs count as incorrect) | Result | 95% CI |
+|---|---|---|
+| Sensitivity (batching called, N within 10%) | 27/34 = 79% | 62.1–91.3% |
+| False detections | 1/6 = 17% | 0.4–64.1% |
+| Accuracy | 32/40 = 80% | 64.4–90.9% |
+
+- **8 of the 40 runs failed** because the laptop lid was closed during the set and the machine slept (the power log shows "Clamshell Sleep"); the frozen rules count them as incorrect, and the one "false detection" is a failed off run. The set is kept as recorded.
+- Secondary, excluding the failed runs: sensitivity **27/27** (87.2–100%), false detections **0/5** (0.0–52.2%), accuracy **32/32** (89.1–100%). Median N error where batching was called: 0.0007% (largest 0.0207%).
+- Secondary, under the confirmatory sweep's stricter N criterion: **22/34** batching runs correct (46.5–80.3%). Pooled false-detection rate, 30 controls plus the blind off runs: **1/36** (0.1–14.5%).
+- Since then the runner has a **sleep guard** (lid open; power-log and clock-gap checks before and after every run; an affected set is stopped and reported as aborted). It is **unit-tested but not yet verified against a real sleep**. A second blind set is optional future work.
+
 ## Possible extensions
 
 - Replay real exchange data, for example NASDAQ TotalView-ITCH sample files, through a parser that converts to this event format

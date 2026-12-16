@@ -377,6 +377,8 @@ Everything in this subsection was committed before the code that implements it a
 - **Sleep and wake are checked before and after every run** (each E0 run and each pairs run) by two independent tests: (a) any `Sleep`, `Wake` or `DarkWake` entry in the power-management log (`pmset -g log`) since the previous check, and (b) a clock gap: the wall clock (Linux: `CLOCK_BOOTTIME`) advancing more than 1 s further than the monotonic clock, which stops during sleep, between two checks. A closed lid at a check counts as an event too.
 - **If any check finds an event, the runner stops the set at once.** What has been run is sealed as usual and the set goes through the same steps (manifest committed, estimates committed, then unsealed and scored), so the record is complete. The report is headed **ABORTED**, gives the reason and the time it was detected, and shows every completed run. A condition whose runs did not both finish is listed as incomplete and not estimated; the condition during or after which the event was found counts as failed. Rates are shown for the record only; an aborted set is not a blind result.
 - **Aborted sets are never discarded, and are never rerun with the same seed.** A new attempt is a new set with a new seed.
+- **Status (2026-12-16): the guard is unit-tested but not yet verified against a real sleep.** Its unit tests (`analysis/tests/test_blind.py`) cover power-log parsing on real log lines, the clock-gap test, the closed-lid test and a live check on this machine. One end-to-end attempt forced a sleep (`pmset sleepnow`) during a 2-run smoke set, but user activity woke the display within 2 s and the power log shows the machine never entered sleep; the guard correctly reported nothing, so the attempt shows no false alarm but not detection. That smoke set and its key were deleted.
+- **A second blind set is optional future work.** None has been run; the first set (`blind/20261216T035936Z_batching`, `reports/blind_batching.md`) is the only blind record.
 
 **Scoring (frozen).**
 - A batching run is **correct** if batching was called and |N̂ − N| ≤ 0.10 × N. A batching-off run is **correct** if batching was not called.
@@ -456,5 +458,5 @@ runs/, blind/                     run outputs (gitignored)
 3. Probe with E0 and logging.
 4. Behavior (a) and its analysis report.
 5. Behaviors (b), (c) and (d), one at a time, each with its analysis report.
-6. Blind-mode evaluation and README results.
+6. Blind-mode evaluation and README results. *(Micro-batching: one blind set run and reported; a second set, with the sleep guard verified against a real sleep first, is optional future work.)*
 7. Stretch: multicast feed and race reconstruction.
