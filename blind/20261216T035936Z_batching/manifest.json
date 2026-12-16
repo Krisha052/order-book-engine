@@ -1,0 +1,256 @@
+{
+  "set": "20261216T035936Z_batching",
+  "smoke": false,
+  "runs": 40,
+  "labels": [
+    "B01",
+    "B02",
+    "B03",
+    "B04",
+    "B05",
+    "B06",
+    "B07",
+    "B08",
+    "B09",
+    "B10",
+    "B11",
+    "B12",
+    "B13",
+    "B14",
+    "B15",
+    "B16",
+    "B17",
+    "B18",
+    "B19",
+    "B20",
+    "B21",
+    "B22",
+    "B23",
+    "B24",
+    "B25",
+    "B26",
+    "B27",
+    "B28",
+    "B29",
+    "B30",
+    "B31",
+    "B32",
+    "B33",
+    "B34",
+    "B35",
+    "B36",
+    "B37",
+    "B38",
+    "B39",
+    "B40"
+  ],
+  "probe_seeds": [
+    601,
+    602,
+    603,
+    604,
+    605,
+    606,
+    607,
+    608,
+    609,
+    610,
+    611,
+    612,
+    613,
+    614,
+    615,
+    616,
+    617,
+    618,
+    619,
+    620,
+    621,
+    622,
+    623,
+    624,
+    625,
+    626,
+    627,
+    628,
+    629,
+    630,
+    631,
+    632,
+    633,
+    634,
+    635,
+    636,
+    637,
+    638,
+    639,
+    640
+  ],
+  "seed_sha256": "6b3a6773b8a03299ed95143246bdb0028c37467f799fbb291fdf0155cdd5a2a5",
+  "sealed_configs_sha256": "7b6ce6ea4f1b7ec30d6be21211fbda8cd0c99bb2500be563f0353b2af81b6d95",
+  "sealed_runs_sha256": "5248983b9ceef94b9bf3c0a55d8091ad3dbd57845081ebc2367c32fa8c6e6012",
+  "git_commit": "f04cad1497db4f3570af85b5d10ab858462e0d74",
+  "command": "python3 -m analysis.blind_batching run",
+  "reconcile": {
+    "B01": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B02": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B03": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B04": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B05": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B06": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B07": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B08": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B09": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B10": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B11": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B12": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B13": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B14": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B15": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B16": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B17": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B18": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B19": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B20": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B21": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B22": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B23": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B24": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B25": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B26": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B27": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B28": {
+      "e0": "PASS",
+      "pairs": "FAIL"
+    },
+    "B29": {
+      "e0": "FAIL",
+      "pairs": "PASS"
+    },
+    "B30": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B31": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B32": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B33": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B34": {
+      "e0": "FAIL",
+      "pairs": "PASS"
+    },
+    "B35": {
+      "e0": "PASS",
+      "pairs": "PASS"
+    },
+    "B36": {
+      "e0": "FAIL",
+      "pairs": "PASS"
+    },
+    "B37": {
+      "e0": "FAIL",
+      "pairs": "PASS"
+    },
+    "B38": {
+      "e0": "FAIL",
+      "pairs": "PASS"
+    },
+    "B39": {
+      "e0": "FAIL",
+      "pairs": "PASS"
+    },
+    "B40": {
+      "e0": "FAIL",
+      "pairs": "PASS"
+    }
+  }
+}
