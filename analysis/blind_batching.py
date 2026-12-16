@@ -28,6 +28,7 @@ import json
 import math
 import os
 import random
+import re
 import shlex
 import shutil
 import subprocess
@@ -105,6 +106,67 @@ def correct(truth: dict, est: dict, failed: bool) -> bool:
     return est["batching"] and abs(est["n_hat_us"] - truth["n_us"]) <= TOL * truth["n_us"]
 
 
+# ------------------------------------------------------------------ sleep guard
+
+PMSET_EVENT = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d{4}) (Sleep|Wake|DarkWake)(?:\s{2,}|\t)")
+CLOCK_GAP_S = 1.0
+
+
+def lid_closed() -> bool | None:
+    """True if the lid is closed, False if open, None if the machine does not say."""
+    if sys.platform == "darwin":
+        out = subprocess.run(["ioreg", "-r", "-k", "AppleClamshellState", "-d", "1"],
+                             capture_output=True, text=True).stdout
+        m = re.search(r'"AppleClamshellState" = (Yes|No)', out)
+        return None if not m else m.group(1) == "Yes"
+    for f in Path("/proc/acpi/button/lid").glob("*/state"):
+        return "closed" in f.read_text()
+    return None
+
+
+def pmset_events(since: dt.datetime, text: str | None = None) -> list[str]:
+    """Sleep/Wake/DarkWake lines in the power-management log at or after `since` (aware datetime)."""
+    if text is None:
+        if sys.platform != "darwin":
+            return []
+        text = subprocess.run(["pmset", "-g", "log"], capture_output=True, text=True).stdout
+    out = []
+    for line in text.splitlines():
+        m = PMSET_EVENT.match(line)
+        if m and dt.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S %z") >= since:
+            out.append(" ".join(line.split())[:160])
+    return out
+
+
+def _wall() -> float:
+    """A clock that keeps counting during sleep (CLOCK_BOOTTIME on Linux, wall clock elsewhere)."""
+    if hasattr(time, "CLOCK_BOOTTIME"):
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+    return time.time()
+
+
+class SleepGuard:
+    """Checks, between runs, that the machine has not slept and the lid is open (DESIGN.md section 9)."""
+
+    def __init__(self, wall=_wall, mono=time.monotonic, events=pmset_events, lid=lid_closed):
+        self.wall, self.mono, self.events, self.lid = wall, mono, events, lid
+        self.since = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+        self.w0, self.m0 = wall(), mono()
+
+    def check(self) -> list[str]:
+        reasons = []
+        w, m = self.wall(), self.mono()
+        gap = (w - self.w0) - (m - self.m0)
+        if gap > CLOCK_GAP_S:
+            reasons.append(f"clock gap: wall clock ran {gap:.1f} s more than the monotonic clock")
+        now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+        reasons += [f"power log: {e}" for e in self.events(self.since)]
+        if self.lid() is True:
+            reasons.append("lid closed")
+        self.since, self.w0, self.m0 = now, w, m
+        return reasons
+
+
 # ------------------------------------------------------------------ helpers
 
 def sha256_file(p: Path) -> str:
@@ -176,11 +238,22 @@ def cmd_run(args) -> int:
     status, t0 = {}, time.time()
     sealed_log = open(work / "runner.log", "w")
     labels = [f"B{i + 1:02d}" for i in range(args.runs)]
+    if lid_closed() is True:
+        print("refusing to start: the lid is closed", file=sys.stderr)
+        return 2
+    sg = SleepGuard()
+    aborted = None
+    completed, incomplete = [], None
     for i, label in enumerate(labels):
         seed_i = FIRST_PROBE_SEED + i
         run_status = {}
         for exp, key_dir, extra in (("baseline", "e0", args.e0_args), ("pairs", "pairs", args.pairs_args)):
-            time.sleep(2.0)
+            time.sleep(1.0)
+            reasons = sg.check()                       # before the run
+            if reasons:
+                aborted = {"before_run": f"{label}_{key_dir}", "after_run": None, "reasons": reasons}
+                break
+            time.sleep(1.0)                            # let the check's own CPU use settle
             ns = argparse.Namespace(exp=exp, config=str(work / "configs" / f"{label}.conf"), exchange=args.exchange,
                                     probe=args.probe, label=label, command=command, exchange_args="",
                                     sleep_guard=guard is not None, probe_args=shlex.split(extra))
@@ -200,9 +273,23 @@ def cmd_run(args) -> int:
                        "reconcile": "PASS" if ok else "FAIL"})
             (vis / "meta.json").write_text(json.dumps(vm, indent=2) + "\n")
             run_status[key_dir] = "PASS" if ok else "FAIL"
-        status[label] = run_status
-        print(f"  {label}: e0 {run_status['e0']}, pairs {run_status['pairs']} "
-              f"({i + 1}/{len(labels)}, {(time.time() - t0) / 60:.1f} min)", flush=True)
+            reasons = sg.check()                       # after the run
+            if reasons:
+                aborted = {"before_run": None, "after_run": f"{label}_{key_dir}", "reasons": reasons}
+                break
+        if run_status:
+            status[label] = run_status
+        if len(run_status) == 2:
+            completed.append(label)
+        elif run_status:
+            incomplete = label
+        print(f"  {label}: " + ", ".join(f"{k} {v}" for k, v in run_status.items())
+              + f" ({i + 1}/{len(labels)}, {(time.time() - t0) / 60:.1f} min)", flush=True)
+        if aborted:
+            aborted["detected_utc"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+            aborted["interrupted_label"] = (aborted["after_run"] or "").split("_")[0] or None
+            print("ABORTED: " + "; ".join(aborted["reasons"]), flush=True)
+            break
     sealed_log.close()
     if guard is not None:
         guard.terminate()
@@ -221,7 +308,8 @@ def cmd_run(args) -> int:
         p.unlink()
     shutil.rmtree(work)
     manifest = {
-        "set": name, "smoke": args.smoke, "runs": args.runs, "labels": labels,
+        "set": name, "smoke": args.smoke, "runs": args.runs, "labels": completed,
+        "planned_labels": labels, "incomplete_label": incomplete, "aborted": aborted,
         "probe_seeds": [FIRST_PROBE_SEED + i for i in range(args.runs)],
         "seed_sha256": hashlib.sha256(seed).hexdigest(),
         "sealed_configs_sha256": sha256_file(set_dir / "sealed_configs.enc"),
@@ -232,9 +320,11 @@ def cmd_run(args) -> int:
     (set_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     (BLIND / "latest").write_text(str(set_dir) + "\n")
     n_fail = sum("FAIL" in v.values() for v in status.values())
-    print(f"set: {set_dir}\nsealed; {n_fail} of {len(labels)} runs failed reconciliation or exited with an error.\n"
+    print(f"set: {set_dir}\n" + ("ABORTED (sleep guard); " if aborted else "")
+          + f"sealed; {len(completed)} of {len(labels)} conditions completed, "
+          f"{n_fail} failed reconciliation or exited with an error.\n"
           f"Next: commit blind/{name}/manifest.json and sealed_configs.enc, then `make blind-estimate`.")
-    return 0
+    return 4 if aborted else 0
 
 
 # ------------------------------------------------------------------ estimate (visible files only)

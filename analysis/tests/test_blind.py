@@ -85,3 +85,44 @@ class Guard(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SleepGuardTests(unittest.TestCase):
+    LOG = ("2026-12-15 23:32:46 -0500 Notification        \tDisplay is turned off\n"
+           "2026-12-15 23:32:51 -0500 Sleep               \tEntering Sleep state due to 'Clamshell Sleep'\n"
+           "2026-12-15 23:32:53 -0500 Wake Requests       \t[process=dasd request=SleepService]\n"
+           "2026-12-15 23:33:22 -0500 DarkWake            \tDarkWake from Deep Idle\n"
+           "2026-12-15 23:48:32 -0500 Wake                \tWake from Deep Idle\n")
+
+    def test_pmset_parse(self):
+        import datetime as dt
+        since = dt.datetime(2026, 12, 16, 4, 33, 0, tzinfo=dt.timezone.utc)   # 23:33:00 -0500
+        ev = bb.pmset_events(since, self.LOG)
+        self.assertEqual(len(ev), 2)
+        self.assertIn("DarkWake", ev[0])
+        early = dt.datetime(2026, 12, 16, 4, 0, tzinfo=dt.timezone.utc)
+        self.assertEqual(len(bb.pmset_events(early, self.LOG)), 3)     # 'Wake Requests' is not a wake
+
+    def make(self, wall, mono, events=(), lid=False):
+        it_w, it_m = iter(wall), iter(mono)
+        return bb.SleepGuard(wall=lambda: next(it_w), mono=lambda: next(it_m),
+                             events=lambda since: list(events), lid=lambda: lid)
+
+    def test_quiet(self):
+        g = self.make([0, 10, 20.5], [0, 10, 20.2])
+        self.assertEqual(g.check(), [])
+        self.assertEqual(g.check(), [])
+
+    def test_clock_gap(self):
+        g = self.make([0, 100], [0, 10])
+        r = g.check()
+        self.assertEqual(len(r), 1)
+        self.assertIn("clock gap", r[0])
+
+    def test_events_and_lid(self):
+        r = self.make([0, 1], [0, 1], events=["x Sleep"], lid=True).check()
+        self.assertEqual(len(r), 2)
+        self.assertTrue(any("lid closed" in x for x in r))
+
+    def test_real_machine_now(self):
+        bb.SleepGuard().check()   # runs on this machine without error

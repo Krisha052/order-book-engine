@@ -64,11 +64,15 @@ def write(set_dir: Path, manifest: dict, truth: list[dict], checks: dict, unseal
     est = json.loads((set_dir / "estimates.json").read_text())["runs"]
     seeds = dict(zip(manifest["labels"], manifest["probe_seeds"]))
     rows = []
+    aborted = manifest.get("aborted")
+    interrupted = (aborted or {}).get("interrupted_label")
     for t in truth:
         lab = t["label"]
+        if lab not in est:          # not run, or incomplete, in an aborted set
+            continue
         r = est[lab]
         d = r["decision"]
-        failed = "FAIL" in r["reconcile"].values() or "error" in r
+        failed = "FAIL" in r["reconcile"].values() or "error" in r or lab == interrupted
         row = {"label": lab, "enabled": t["enabled"], "n": t["n_us"], "failed": failed, "called": d["batching"],
                "n_hat": d["n_hat_us"], "r": r, "d": d}
         row["correct"] = bb.correct(t, d, failed)
@@ -100,7 +104,18 @@ def write(set_dir: Path, manifest: dict, truth: list[dict], checks: dict, unseal
 
     vm = [json.loads((set_dir / "visible" / x["label"] / k / "meta.json").read_text())
           for x in rows for k in ("e0", "pairs")]
-    md = ["# Blind test of micro-batching\n"]
+    md = ["# Blind test of micro-batching" + (": ABORTED\n" if aborted else "\n")]
+    if aborted:
+        md.append(f"**ABORTED by the sleep guard at {aborted['detected_utc']}** (check "
+                  + (f"after run `{aborted['after_run']}`" if aborted["after_run"] else f"before run `{aborted['before_run']}`")
+                  + "). Reasons:\n")
+        md.extend(f"- {x}" for x in aborted["reasons"])
+        md.append(f"\n{len(est)} of {len(manifest.get('planned_labels', est))} planned conditions completed and are "
+                  "shown below"
+                  + (f"; `{manifest['incomplete_label']}` was incomplete and is not estimated" if manifest.get("incomplete_label") else "")
+                  + (f"; `{interrupted}` counts as failed" if interrupted else "")
+                  + ". Rates are for the record only: **an aborted set is not a blind result** (DESIGN.md section 9, "
+                  "sleep guard). It is not discarded and its seed is never reused.\n")
     md.append(f"Set `blind/{manifest['set']}`: {len(rows)} runs, each one E0 run and one pairs run against a fresh "
               "exchange whose config was drawn at random and sealed. The estimates "
               "(`estimates.json`) were committed before the configs and truth logs were decrypted. Rules: "
