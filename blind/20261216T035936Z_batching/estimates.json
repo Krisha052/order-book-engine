@@ -1,0 +1,1987 @@
+{
+  "set": "20261216T035936Z_batching",
+  "rule": {
+    "cutoff_us": 2200.0,
+    "agree": 0.1
+  },
+  "analysis_commit": "6d2698eadf5dbb71794e3fea168a97756b1059ad",
+  "analysis_dirty": false,
+  "runs": {
+    "B01": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 491.0008137953688,
+        "n_ci_us": [
+          491.00030367991434,
+          491.001230089077
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 1.6574243763252798,
+        "t_span_utc_us": [
+          1797393579786412,
+          1797393619523128
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 491,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 1.0096553297704542
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 490.9491780115085,
+        "n_ci_us": [
+          473.5423022958871,
+          513.1689131496069
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": true,
+        "n_hat_us": 490.9491780115085,
+        "n_ci_us": [
+          473.5423022958871,
+          516.0161748009879
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 491.0008137953688
+      }
+    },
+    "B02": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 178.00038594054422,
+        "n_ci_us": [
+          178.00023415369802,
+          178.00053846956234
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 2.1682053045228846,
+        "t_span_utc_us": [
+          1797393651807670,
+          1797393690833720
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 178,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 1.0013034130269491
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 194.86761071757766,
+        "n_ci_us": [
+          190.6021341326726,
+          201.44547301411774
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 1.0
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 178.00038594054422
+      }
+    },
+    "B03": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 379.00041280212696,
+        "n_ci_us": [
+          378.9999120945242,
+          379.00082117238156
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 1.0891876700536234,
+        "t_span_utc_us": [
+          1797393723139099,
+          1797393762267898
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 379,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 1.0093902434185729
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 418.1674776680673,
+        "n_ci_us": [
+          389.14510703787295,
+          459.4104117370334
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": true,
+        "n_hat_us": 427.5256288381921,
+        "n_ci_us": [
+          385.8768234904181,
+          459.4104117370334
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 379.00041280212696
+      }
+    },
+    "B04": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 52.00018471659377,
+        "n_ci_us": [
+          52.00002776544875,
+          52.000326586213575
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 3.552242187915108,
+        "t_span_utc_us": [
+          1797393795161362,
+          1797393834300818
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 52,
+        "p_value": 2.2070412606262196e-114,
+        "min_p": 2.2070412606262196e-114,
+        "slope": 0.24558198380566723
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 60.969810465559,
+        "n_ci_us": [
+          58.160902689271666,
+          66.98312811343308
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 1.0
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 52.00018471659377
+      }
+    },
+    "B05": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 253.00388356222962,
+        "n_ci_us": [
+          253.0004033750279,
+          253.01044325467927
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 15.350048338375512,
+        "t_span_utc_us": [
+          1797393866916961,
+          1797393906260410
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 253,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 0.9965362417902461
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 248.58251290941672,
+        "n_ci_us": [
+          233.90410598717006,
+          294.3222216205902
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 1.0
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 253.00388356222962
+      }
+    },
+    "B06": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 1087.0570335544637,
+        "n_ci_us": [
+          1087.0431062904368,
+          1087.0722491242059
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 52.46877135556935,
+        "t_span_utc_us": [
+          1797393938299122,
+          1797393976980979
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 1087,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 1.00182721292652
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 1019.1292778165122,
+        "n_ci_us": [
+          945.6505841854174,
+          1101.2119933078127
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": true,
+        "n_hat_us": 1089.0930384875005,
+        "n_ci_us": [
+          966.8132560657696,
+          1107.3219477462885
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 1087.0570335544637
+      }
+    },
+    "B07": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 400.00263525218116,
+        "n_ci_us": [
+          400.0017867523381,
+          400.00324600894146
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 6.588130452981855,
+        "t_span_utc_us": [
+          1797394008076997,
+          1797394046840900
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 400,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 1.0088878195488715
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 389.14510703787295,
+        "n_ci_us": [
+          363.0914031856508,
+          415.860123206789
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": true,
+        "n_hat_us": 391.3042361505292,
+        "n_ci_us": [
+          360.1388055265045,
+          458.20632296434707
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 400.00263525218116
+      }
+    },
+    "B08": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": null,
+        "min_p": 0.0015454726743711956,
+        "drift_ppm": null,
+        "t_span_utc_us": null
+      },
+      "sawtooth": {
+        "detected": false,
+        "n_hat_us": null,
+        "p_value": null,
+        "min_p": 0.0004901063238189879,
+        "slope": null
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 51.93122424514028,
+        "n_ci_us": [
+          4.999999999999999,
+          53.3879736545471
+        ],
+        "p_value": 0.009950248756218905
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 0.03482587064676617
+      },
+      "decision": {
+        "phase_detects": false,
+        "sawtooth_detects": false,
+        "agree": null,
+        "batching": false,
+        "n_hat_us": null
+      }
+    },
+    "B09": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 34.00025285906201,
+        "n_ci_us": [
+          34.000212228667976,
+          34.000300789378485
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 7.437031235568177,
+        "t_span_utc_us": [
+          1797394150252864,
+          1797394189286747
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 34,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 1.0232271118973908
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 51.93122424514028,
+        "n_ci_us": [
+          4.999999999999999,
+          53.09339077622913
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 0.1691542288557214
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 34.00025285906201
+      }
+    },
+    "B10": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 1860.015457694197,
+        "n_ci_us": [
+          1860.0120105561082,
+          1860.020496711474
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": -529.039390544227,
+        "t_span_utc_us": [
+          1797394221641902,
+          1797394260609364
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 1860,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 0.9997224997978813
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 1862.74577578307,
+        "n_ci_us": [
+          1801.9209529502234,
+          1925.6237736270587
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": true,
+        "n_hat_us": 1873.0810172167478,
+        "n_ci_us": [
+          1796.701089976316,
+          1947.0512795322609
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 1860.015457694197
+      }
+    },
+    "B11": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 54.00035911034235,
+        "n_ci_us": [
+          54.00033028558069,
+          54.00038641328419
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 6.650191524918859,
+        "t_span_utc_us": [
+          1797394296332148,
+          1797394335582821
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 54,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 0.9643256752993595
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 60.633392710248366,
+        "n_ci_us": [
+          57.05308611160304,
+          64.98465132515173
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 1.0
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 54.00035911034235
+      }
+    },
+    "B12": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 394.00277607285693,
+        "n_ci_us": [
+          394.0025396942357,
+          394.0029887381843
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 7.045870195214515,
+        "t_span_utc_us": [
+          1797394367988013,
+          1797394406955685
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 394,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 1.0114369871378952
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 374.3611278232603,
+        "n_ci_us": [
+          350.312023269326,
+          397.8537678813293
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": true,
+        "n_hat_us": 372.29548698665275,
+        "n_ci_us": [
+          346.45680228661485,
+          402.2809119981817
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 394.00277607285693
+      }
+    },
+    "B13": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 656.0041316841665,
+        "n_ci_us": [
+          656.0031314492466,
+          656.0047645709031
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 6.298299034213994,
+        "t_span_utc_us": [
+          1797394438560032,
+          1797394477301073
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 656,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 1.0037150880249401
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 684.2503935950269,
+        "n_ci_us": [
+          633.2473798941294,
+          695.7031693399313
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": true,
+        "n_hat_us": 672.9861552580916,
+        "n_ci_us": [
+          612.5697543200041,
+          695.7031693399313
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 656.0041316841665
+      }
+    },
+    "B14": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 385.0028520748231,
+        "n_ci_us": [
+          385.00263330704576,
+          385.00306729658155
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 7.407986553418362,
+        "t_span_utc_us": [
+          1797394509329367,
+          1797394548645084
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 385,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 1.0173792207792205
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 386.997891515959,
+        "n_ci_us": [
+          366.16669972333835,
+          456.8754880050622
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": true,
+        "n_hat_us": 380.6270709410172,
+        "n_ci_us": [
+          354.21014347851343,
+          454.35455141435494
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 385.0028520748231
+      }
+    },
+    "B15": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 1423.01010365487,
+        "n_ci_us": [
+          1423.0095764120692,
+          1423.0105876711339
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 7.1002493814608085,
+        "t_span_utc_us": [
+          1797394581331660,
+          1797394620279454
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 1423,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 1.0008388451804144
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 1351.390990290386,
+        "n_ci_us": [
+          1278.6487725090851,
+          1448.3714069512862
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": true,
+        "n_hat_us": 1358.8890355617955,
+        "n_ci_us": [
+          1285.7432155321537,
+          1456.407537469517
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 1423.01010365487
+      }
+    },
+    "B16": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 429.0031360782286,
+        "n_ci_us": [
+          429.0029034457412,
+          429.00337025104915
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 7.3102056610400385,
+        "t_span_utc_us": [
+          1797394653769932,
+          1797394692836343
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 429,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 1.0095731110994268
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 449.3543313709331,
+        "n_ci_us": [
+          439.4035028414537,
+          449.3543313709331
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": true,
+        "n_hat_us": 449.3543313709331,
+        "n_ci_us": [
+          434.68142326391063,
+          449.3543313709331
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 429.0031360782286
+      }
+    },
+    "B17": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 1903.0154062072406,
+        "n_ci_us": [
+          1903.0089639194914,
+          1903.0220113998641
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": -517.1185886340834,
+        "t_span_utc_us": [
+          1797394724822661,
+          1797394764163674
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 1903,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 1.0010262545486153
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 1873.0810172167478,
+        "n_ci_us": [
+          1801.9209529502234,
+          1963.5573246495223
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": true,
+        "n_hat_us": 1883.4736026084029,
+        "n_ci_us": [
+          1821.971947536422,
+          1968.7172214266782
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 1903.0154062072406
+      }
+    },
+    "B18": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 50.000356951282576,
+        "n_ci_us": [
+          50.000325042805194,
+          50.000384558845326
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 7.139025651636303,
+        "t_span_utc_us": [
+          1797394795381253,
+          1797394834244187
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 50,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 0.9585009022556384
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 59.96611579052414,
+        "n_ci_us": [
+          56.73827996382844,
+          83.35750018815779
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 1.0
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 50.000356951282576
+      }
+    },
+    "B19": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": null,
+        "min_p": 0.0006356926129131385,
+        "drift_ppm": null,
+        "t_span_utc_us": null
+      },
+      "sawtooth": {
+        "detected": false,
+        "n_hat_us": null,
+        "p_value": null,
+        "min_p": 6.479143950557578e-06,
+        "slope": null
+      },
+      "pair": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 0.04477611940298507
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 1.0
+      },
+      "decision": {
+        "phase_detects": false,
+        "sawtooth_detects": false,
+        "agree": null,
+        "batching": false,
+        "n_hat_us": null
+      }
+    },
+    "B20": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 16.00012813424891,
+        "n_ci_us": [
+          16.00008170370091,
+          16.000173985824585
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 8.008390556945487,
+        "t_span_utc_us": [
+          1797394937800510,
+          1797394977130462
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 16,
+        "p_value": 2.7589155921590195e-83,
+        "min_p": 2.7589155921590195e-83,
+        "slope": 0.37056907894736696
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 53.09339077622913,
+        "n_ci_us": [
+          51.35971561263804,
+          54.88558708887639
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": true,
+        "n_hat_us": 296.73295665276885,
+        "n_ci_us": [
+          4.999999999999999,
+          303.3735301402145
+        ],
+        "p_value": 0.009950248756218905
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 16.00012813424891
+      }
+    },
+    "B21": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 50.000368833580254,
+        "n_ci_us": [
+          50.00031933052771,
+          50.00041578551285
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 7.376671605169261,
+        "t_span_utc_us": [
+          1797395009247948,
+          1797395048246183
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 50,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 0.8372387969924815
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 57.68794810090212,
+        "n_ci_us": [
+          54.726592742660834,
+          61.648256064165814
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 0.18407960199004975
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 50.000368833580254
+      }
+    },
+    "B22": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 22.00005366287486,
+        "n_ci_us": [
+          21.999966874895392,
+          22.00013703646791
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 2.4392215844151477,
+        "t_span_utc_us": [
+          1797395082425980,
+          1797395121691715
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 22,
+        "p_value": 8.395197417388474e-58,
+        "min_p": 8.395197417388474e-58,
+        "slope": 0.11591182501708706
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 61.648256064165814,
+        "n_ci_us": [
+          58.32987455897803,
+          84.75271276713045
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 1.0
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 22.00005366287486
+      }
+    },
+    "B23": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 1070.0073555947877,
+        "n_ci_us": [
+          1070.0038942465621,
+          1070.0098083148355
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 6.874387651922851,
+        "t_span_utc_us": [
+          1797395155709357,
+          1797395194961522
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 1070,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 1.001229899515143
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 1089.0930384875005,
+        "n_ci_us": [
+          1077.107454050755,
+          1101.2119933078127
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": true,
+        "n_hat_us": 1089.0930384875005,
+        "n_ci_us": [
+          1030.4697062624318,
+          1101.2119933078127
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 1070.0073555947877
+      }
+    },
+    "B24": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": null,
+        "min_p": 0.00030593737613232943,
+        "drift_ppm": null,
+        "t_span_utc_us": null
+      },
+      "sawtooth": {
+        "detected": false,
+        "n_hat_us": null,
+        "p_value": null,
+        "min_p": 5.619560183232366e-05,
+        "slope": null
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 54.28156537983337,
+        "n_ci_us": [
+          52.21935896942613,
+          56.589572132789826
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 0.12437810945273632
+      },
+      "decision": {
+        "phase_detects": false,
+        "sawtooth_detects": false,
+        "agree": null,
+        "batching": false,
+        "n_hat_us": null
+      }
+    },
+    "B25": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": null,
+        "min_p": 0.0002246594031716879,
+        "drift_ppm": null,
+        "t_span_utc_us": null
+      },
+      "sawtooth": {
+        "detected": false,
+        "n_hat_us": null,
+        "p_value": null,
+        "min_p": 4.2723513913244826e-06,
+        "slope": null
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 54.88558708887639,
+        "n_ci_us": [
+          52.356982338380575,
+          57.68794810090212
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 1.0
+      },
+      "decision": {
+        "phase_detects": false,
+        "sawtooth_detects": false,
+        "agree": null,
+        "batching": false,
+        "n_hat_us": null
+      }
+    },
+    "B26": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 18.000081853896514,
+        "n_ci_us": [
+          18.000039262585847,
+          18.000125481264636
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 4.5474386952572035,
+        "t_span_utc_us": [
+          1797395368853647,
+          1797395407727613
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 18,
+        "p_value": 2.1474714438407422e-58,
+        "min_p": 2.1474714438407422e-58,
+        "slope": 0.20318295739348025
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 86.87708986485713,
+        "n_ci_us": [
+          59.619650720649766,
+          90.80903641416094
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 1.0
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 18.000081853896514
+      }
+    },
+    "B27": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 354.0731155855496,
+        "n_ci_us": [
+          354.04267179077027,
+          354.10680005317715
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 206.54120211749984,
+        "t_span_utc_us": [
+          1797395441455898,
+          1797395480422726
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 354,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 1.0070870183934413
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 376.43822964238,
+        "n_ci_us": [
+          354.21014347851343,
+          409.13358441634784
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": true,
+        "n_hat_us": 368.1983356533794,
+        "n_ci_us": [
+          344.5451312670173,
+          455.6780431244762
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 354.0731155855496
+      }
+    },
+    "B28": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "FAIL"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 165.00312571865499,
+        "n_ci_us": [
+          165.00271593236872,
+          165.00359361260408
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 18.94374942420735,
+        "t_span_utc_us": [
+          1797395512669889,
+          1797395551341160
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 165,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 0.9871416267942581
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 193.792374897099,
+        "n_ci_us": [
+          164.15247139767018,
+          199.22854421107996
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 0.3880597014925373
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 165.00312571865499
+      }
+    },
+    "B29": {
+      "reconcile": {
+        "e0": "FAIL",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 152.06317658191895,
+        "n_ci_us": [
+          152.05539213248704,
+          152.06973628061255
+        ],
+        "p_value": 3.641483309518623e-17,
+        "min_p": 3.641483309518623e-17,
+        "drift_ppm": 415.6354073614919,
+        "t_span_utc_us": [
+          1797395608693901,
+          1797395614089710
+        ]
+      },
+      "sawtooth": {
+        "detected": false,
+        "n_hat_us": null,
+        "p_value": null,
+        "min_p": 8.419992562777688e-05,
+        "slope": null
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 171.58180339389364,
+        "n_ci_us": [
+          160.5593215636742,
+          190.6021341326726
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": true,
+        "n_hat_us": 300.0348722543659,
+        "n_ci_us": [
+          291.84809172985774,
+          308.4513043587737
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": false,
+        "agree": null,
+        "batching": false,
+        "n_hat_us": null
+      }
+    },
+    "B30": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 1120.9682957115494,
+        "n_ci_us": [
+          1120.9553588040703,
+          1120.9802630862505
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": -28.28214848391829,
+        "t_span_utc_us": [
+          1797396547708898,
+          1797396587098600
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 1121,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 1.0015805302730512
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 1101.2119933078127,
+        "n_ci_us": [
+          1083.0836670865606,
+          1129.1354786023232
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": true,
+        "n_hat_us": 1101.2119933078127,
+        "n_ci_us": [
+          1077.107454050755,
+          1125.855966964485
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 1120.9682957115494
+      }
+    },
+    "B31": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": null,
+        "min_p": 0.0002625903777710412,
+        "drift_ppm": null,
+        "t_span_utc_us": null
+      },
+      "sawtooth": {
+        "detected": false,
+        "n_hat_us": null,
+        "p_value": null,
+        "min_p": 6.948242765520894e-05,
+        "slope": null
+      },
+      "pair": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 1.0
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 1.0
+      },
+      "decision": {
+        "phase_detects": false,
+        "sawtooth_detects": false,
+        "agree": null,
+        "batching": false,
+        "n_hat_us": null
+      }
+    },
+    "B32": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 36.00032593424436,
+        "n_ci_us": [
+          36.000298704058345,
+          36.000355471780324
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 9.053729010089674,
+        "t_span_utc_us": [
+          1797396690749476,
+          1797396730274565
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 36,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 0.7577372598162059
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 51.64467938371329,
+        "n_ci_us": [
+          4.999999999999999,
+          52.50909237775127
+        ],
+        "p_value": 0.009950248756218905
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 1.0
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 36.00032593424436
+      }
+    },
+    "B33": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 31.000281160731305,
+        "n_ci_us": [
+          31.00024718002698,
+          31.000316329032753
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 9.069701009680339,
+        "t_span_utc_us": [
+          1797396762346234,
+          1797396800955665
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 31,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 0.7782847441183609
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 51.93122424514028,
+        "n_ci_us": [
+          50.7944964932712,
+          53.09339077622913
+        ],
+        "p_value": 0.009950248756218905
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 0.1890547263681592
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 31.000281160731305
+      }
+    },
+    "B34": {
+      "reconcile": {
+        "e0": "FAIL",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 41.000375756989676,
+        "n_ci_us": [
+          41.00033531766427,
+          41.00041652246651
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 9.164804626226477,
+        "t_span_utc_us": [
+          1797396833129817,
+          1797396862804209
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 41,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 0.9079249954153682
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 53.98205186256327,
+        "n_ci_us": [
+          52.21935896942613,
+          56.11386917313365
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 1.0
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 41.000375756989676
+      }
+    },
+    "B35": {
+      "reconcile": {
+        "e0": "PASS",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 51.00047185118341,
+        "n_ci_us": [
+          51.000435995941864,
+          51.00051207741434
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 9.251983988562898,
+        "t_span_utc_us": [
+          1797397148692677,
+          1797397187961358
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 51,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 0.7983872917588092
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 56.73827996382844,
+        "n_ci_us": [
+          54.28156537983337,
+          59.63523619757639
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 1.0
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 51.00047185118341
+      }
+    },
+    "B36": {
+      "reconcile": {
+        "e0": "FAIL",
+        "pairs": "PASS"
+      },
+      "error": "ValueError: zero-size array to reduction operation minimum which has no identity",
+      "decision": {
+        "batching": false,
+        "n_hat_us": null,
+        "phase_detects": false,
+        "sawtooth_detects": false,
+        "agree": null
+      }
+    },
+    "B37": {
+      "reconcile": {
+        "e0": "FAIL",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 21.000132260891938,
+        "n_ci_us": [
+          21.00007929634696,
+          21.000197316264753
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": 6.298137711431474,
+        "t_span_utc_us": [
+          1797397444406951,
+          1797397460219513
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 21,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 1.1238428213390603
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 54.28156537983337,
+        "n_ci_us": [
+          52.50909237775127,
+          56.11386917313365
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 1.0
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 21.000132260891938
+      }
+    },
+    "B38": {
+      "reconcile": {
+        "e0": "FAIL",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 1681.0176603889083,
+        "n_ci_us": [
+          1681.0124420247105,
+          1681.0269002653583
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": -584.0306843589041,
+        "t_span_utc_us": [
+          1797397744966977,
+          1797397760170080
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 1681,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 1.0011110062485182
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 1667.6084265541515,
+        "n_ci_us": [
+          1560.4806121936917,
+          1667.6084265541515
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": true,
+        "n_hat_us": 1658.4069368444952,
+        "n_ci_us": [
+          1526.3230962884081,
+          1667.6084265541515
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 1681.0176603889083
+      }
+    },
+    "B39": {
+      "reconcile": {
+        "e0": "FAIL",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": null,
+        "min_p": 0.0008444300621290962,
+        "drift_ppm": null,
+        "t_span_utc_us": null
+      },
+      "sawtooth": {
+        "detected": false,
+        "n_hat_us": null,
+        "p_value": null,
+        "min_p": 1.6401921778969554e-05,
+        "slope": null
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 51.93122424514028,
+        "n_ci_us": [
+          4.999999999999999,
+          53.09339077622913
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": false,
+        "n_hat_us": null,
+        "n_ci_us": null,
+        "p_value": 1.0
+      },
+      "decision": {
+        "phase_detects": false,
+        "sawtooth_detects": false,
+        "agree": null,
+        "batching": false,
+        "n_hat_us": null
+      }
+    },
+    "B40": {
+      "reconcile": {
+        "e0": "FAIL",
+        "pairs": "PASS"
+      },
+      "phase": {
+        "detected": true,
+        "n_hat_us": 1565.9654073586369,
+        "n_ci_us": [
+          1565.9560519131162,
+          1565.9750547863832
+        ],
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "drift_ppm": -660.2378055923517,
+        "t_span_utc_us": [
+          1797398344578298,
+          1797398363097393
+        ]
+      },
+      "sawtooth": {
+        "detected": true,
+        "n_hat_us": 1566,
+        "p_value": 0.0,
+        "min_p": 0.0,
+        "slope": 1.0006079134618153
+      },
+      "pair": {
+        "detected": true,
+        "n_hat_us": 1577.84496341883,
+        "n_ci_us": [
+          1476.4835888664163,
+          1667.6084265541515
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "pair_gap200": {
+        "detected": true,
+        "n_hat_us": 1658.4069368444952,
+        "n_ci_us": [
+          1534.7917332387751,
+          1667.6084265541515
+        ],
+        "p_value": 0.004975124378109453
+      },
+      "decision": {
+        "phase_detects": true,
+        "sawtooth_detects": true,
+        "agree": true,
+        "batching": true,
+        "n_hat_us": 1565.9654073586369
+      }
+    }
+  }
+}
