@@ -372,6 +372,12 @@ Everything in this subsection was committed before the code that implements it a
 
 **Conditions.** AC power, Low Power Mode off, sleep prevented, clean working tree, binaries built from the committed code; the runner refuses to start otherwise. Nothing in the repository is edited while the blind runs are in progress.
 
+**Sleep guard (added after the first blind set, before any code for it and before the second set).** The first set (`blind/20261216T035936Z_batching`) lost 8 of 40 runs because the lid was closed mid-set ("Clamshell Sleep"); the idle-sleep assertion does not prevent that. That set stays the record, unchanged. From the second set on:
+- **The lid must be open.** The runner checks the lid state (macOS: `AppleClamshellState`; Linux: the ACPI lid state where present) at the start and before every run.
+- **Sleep and wake are checked before and after every run** (each E0 run and each pairs run) by two independent tests: (a) any `Sleep`, `Wake` or `DarkWake` entry in the power-management log (`pmset -g log`) since the previous check, and (b) a clock gap: the wall clock (Linux: `CLOCK_BOOTTIME`) advancing more than 1 s further than the monotonic clock, which stops during sleep, between two checks. A closed lid at a check counts as an event too.
+- **If any check finds an event, the runner stops the set at once.** What has been run is sealed as usual and the set goes through the same steps (manifest committed, estimates committed, then unsealed and scored), so the record is complete. The report is headed **ABORTED**, gives the reason and the time it was detected, and shows every completed run. A condition whose runs did not both finish is listed as incomplete and not estimated; the condition during or after which the event was found counts as failed. Rates are shown for the record only; an aborted set is not a blind result.
+- **Aborted sets are never discarded, and are never rerun with the same seed.** A new attempt is a new set with a new seed.
+
 **Scoring (frozen).**
 - A batching run is **correct** if batching was called and |N̂ − N| ≤ 0.10 × N. A batching-off run is **correct** if batching was not called.
 - **Sensitivity:** batching runs where batching was called, over all batching runs; also reported is the stricter count of called **and** N within 10%.
