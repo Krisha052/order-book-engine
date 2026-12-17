@@ -1,6 +1,6 @@
 # Limit Order Book & Matching Engine (C++20)
 
-A single-instrument limit order book with price-time priority matching, a synthetic order-flow simulator, CSV replay, and a benchmark harness that reports throughput and per-event latency percentiles.
+A single-instrument limit order book with price-time priority matching, a synthetic order-flow simulator, CSV replay, and a benchmark harness that reports throughput and per-event latency percentiles. The engine also runs as a [networked exchange](#networked-exchange): a binary TCP order-entry protocol and a UDP market data feed, with an I/O thread and a matching thread connected by lock-free SPSC ring buffers.
 
 **Headline numbers** (Apple M1, Apple clang 17, `-O3 -flto`, 10M simulated events):
 
@@ -125,11 +125,11 @@ Per-event latency in ns (timer tick ~41 ns):
 
 - **Timer resolution:** on Apple Silicon, `steady_clock` ticks every ~41.7 ns, which is longer than the median event takes. So p50/p90 values of "42 ns" mean "under one timer tick", and the latency percentiles are quantized to that tick. The throughput figure (about 31 ns per event on average) is the more precise measure of typical cost. On x86 Linux, a calibrated `rdtsc` would give cycle-level resolution.
 - **Tail latency:** the p99.9 and max values are dominated by the OS (scheduler preemption, interrupts, page faults during warm-up), not the matching logic. A production setup would pin the thread to an isolated core, pre-fault memory and disable frequency scaling.
-- **Scope:** the timings measure the matching engine alone. They don't include network I/O, message parsing or a gateway thread.
+- **Scope:** the timings measure the matching engine alone. They don't include network I/O, message parsing or the exchange's gateway thread (see [Networked exchange](#networked-exchange)).
 
 ## Testing
 
-`make test` builds with `-fsanitize=address,undefined` and runs 26 tests:
+`make test` builds with `-fsanitize=address,undefined` and runs 70 tests: 26 for the matching engine (below), 34 for the networked exchange (protocol framing, ring buffer, exchange core, batching) and 10 for the probe client. The 26 engine tests are:
 
 - **Unit tests** for each matching rule: FIFO within a level, trading at the maker's price, multi-level sweeps, IOC and FOK behavior, market orders on an empty book, cancelling from the middle of a queue, modify priority rules, validation, and range edges.
 - **Data-structure tests**, which compare `LevelBitset` against `std::set` (sizes chosen around the 64-bit word boundaries) and `IdMap` against `std::unordered_map` under 300K random inserts and erases.
@@ -142,6 +142,26 @@ To check that the tests catch real bugs, I planted three in scratch copies of th
 | A new bid that improves the price doesn't update the best bid | 5 tests; every differential seed diverges within 134 events |
 | New orders go to the front of their price level (FIFO violation) | 8 tests, including 4 unit tests and all 4 differential tests |
 | FOK liquidity check uses `>` instead of `>=` | 2 tests: a unit test and the aggressive-flow differential test |
+
+## Networked exchange
+
+`obexchange` wraps the unchanged `OrderBook` in a single-process exchange (full spec: [`PROTOCOL.md`](PROTOCOL.md); architecture: [`DESIGN.md`](DESIGN.md) section 2):
+
+- **Order entry over TCP** with a fixed-layout little-endian binary protocol: Logon, NewOrder, Cancel, Modify and Logout in; Ack, Reject, Fill and CancelAck out. One session per connection, with sequence numbers checked per session.
+- **Market data over UDP:** Trade and BookUpdate messages packed into sequenced datagrams for each subscriber.
+- **Two threads:** an I/O thread frames, decodes and validates messages and writes responses; a matching thread owns the book. They communicate only through two lock-free single-producer/single-consumer ring buffers (`include/exchange/spsc_ring.hpp`), one in each direction.
+
+```bash
+make bin/obexchange
+./bin/obexchange                     # order entry on 127.0.0.1:9001 (TCP), market data on 9002 (UDP)
+./bin/obexchange --order-port 0 --md-port 0   # pick free ports; they are printed on the "OBX ready" line
+```
+
+**Testing the exchange:**
+
+- `make test` includes 34 exchange tests, among them a ring-buffer stress test and protocol encode/decode round trips.
+- `make integration` starts an ASan/UBSan exchange and runs a client that replays simulated order flow in lockstep, checking every response message against the [reference book](tests/reference_book.hpp) and rebuilding the book from the UDP feed to compare with the final state. The default run (5,000 events) checks 7,820 messages; `./tests/integration.sh ./bin/obexchange-asan --events 50000` checks about 73,000.
+- `make tsan` runs the ring stress test and the integration test against a ThreadSanitizer build of the exchange, with and without micro-batching.
 
 ## Exchange reverse-engineering lab: micro-batching results
 
@@ -169,7 +189,5 @@ The engine is wrapped, unchanged, in a TCP exchange with hidden behaviors; a pro
 ## Possible extensions
 
 - Replay real exchange data, for example NASDAQ TotalView-ITCH sample files, through a parser that converts to this event format
-- Put a gateway thread in front of the engine with a lock-free SPSC ring buffer, and measure latency from enqueue to fill
 - Support multiple instruments, with one book per symbol sharded across cores
 - Add self-trade prevention, iceberg/hidden orders and stop orders
-- Publish a market-data feed of top-of-book and depth updates
